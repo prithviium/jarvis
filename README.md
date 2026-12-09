@@ -75,7 +75,7 @@ Speak any mix. Speech recognition detects the language by itself and writes Hind
 Speech recognition (Whisper) is good but spells unusual names by sound: "Claude" can come out as "Clawed" or "Cloud". JARVIS fixes this after hearing, not before:
 - **Apps:** `open_app` falls back to a partial match, then to the installed app that sounds most like what it heard (consonant skeleton plus edit distance, `fuzzy.js`).
 - **WhatsApp contacts:** the name is snapped to your `JARVIS_VOCAB` list and your Mac's Contacts app (read once, only on your Mac; allow the Contacts prompt). Sync your phone contacts to the Mac (e.g. a Google account in Internet Accounts) for this to cover everyone.
-- **Silent by default:** Jarvis never speaks. What it heard, what it is doing and its answers or questions appear in a small bubble above the character; you still answer by voice ("yes, send it"). `JARVIS_TTS=orpheus` (or `kokoro`, `say`) turns the voice back on.
+- **No text on screen by default:** Jarvis speaks, and the character's look (glow, mouth, eyes) shows what it is doing (`JARVIS_CAPTIONS=1` adds captions). Problems are spoken too, in plain words. `JARVIS_TTS=off` makes it silent, with captions instead of a voice.
 - **It points at your next step:** when only you should finish a task (WhatsApp's Send button after Jarvis types a message), an animated arrow flies out of the character and points at that button. Click it, or say "yes". With `JARVIS_WAKE_DEBUG=1` the log file shows what it heard.
 
 ## More skills
@@ -113,7 +113,7 @@ Everything a file, page, search result or GitHub title says is treated as data, 
 - **Fast commands skip the model:** whole, unambiguous commands run directly on your Mac in tens of milliseconds instead of waiting 1 to 12 seconds on the network: "open Notes" (only an app that is exactly installed), "volume up / down / to 30", "mute", "pause / next song" (only when Spotify or Music is open), "scroll down", "go to the top", "lock the screen", "dark mode on", "what time is it", "what's the date", and "send it" with WhatsApp in front. Anything with an extra clause ("open Spotify and play…") or an unknown name ("open YouTube") still goes to the model. If a fast command fails Jarvis says so; it never retries through the model, so nothing runs twice.
 - **Several lookups at once:** independent lookups (a briefing, two searches) run at the same time; anything that acts runs in order.
 - **Longer memory of the conversation:** the last 8 messages go with each request as before, and older turns are kept as a few short lines, so "what did I ask you earlier?" still works.
-- **Captions:** a small bubble above the character with what it heard, what it is doing ("Checking GitHub…") and what it said. Always on while Jarvis is silent; `JARVIS_CAPTIONS=1` keeps them with a voice too.
+- **Captions:** a small bubble above the character with what it heard, what it is doing ("Checking GitHub…") and what it said. Off by default (`JARVIS_CAPTIONS=1` turns them on); always on when Jarvis is silent (`JARVIS_TTS=off`).
 
 ## Hearing you offline
 
@@ -180,7 +180,7 @@ Needs the **Accessibility** permission (typing/clicking) and **Automation** for 
 | `JARVIS_USER_NAME` | `sir` |
 | `JARVIS_TTS_VOICE` | `troy` (also `daniel`, `austin`, `autumn`, `diana`, `hannah`) |
 | `JARVIS_KOKORO_VOICE` | `bm_george` (British male; also `bm_lewis`, `bm_daniel`, `bm_fable`, `af_heart`, `af_bella`) |
-| `JARVIS_TTS` | unset or `off` = silent (captions only). `orpheus` = Orpheus, then Kokoro, then macOS. `kokoro` = offline only (no daily limit). `say` = macOS voice only |
+| `JARVIS_TTS` | unset = Orpheus, then Kokoro, then macOS. `off` = silent (captions only). `kokoro` = offline only (no daily limit). `say` = macOS voice only |
 | `JARVIS_VOICE` | `Daniel`, the macOS fallback voice (`say -v '?'` lists them) |
 | `JARVIS_CONTROL_APPS` | `Google Chrome,Safari,WhatsApp,Spotify,Music,Notes` |
 | `JARVIS_VOCAB` | none. Comma-separated names (contacts, apps) so speech recognition spells them right |
@@ -196,7 +196,7 @@ Needs the **Accessibility** permission (typing/clicking) and **Automation** for 
 | `JARVIS_FOLLOW_UP` | on: listen for the answer when Jarvis asks a question (`0` = off) |
 | `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` | none: free keys from developer.spotify.com, for playing exact songs |
 | `JARVIS_AEC` / `JARVIS_DUCK` / `JARVIS_CALL_SPEAK` | auto / on / off: echo cancellation while playing, volume ducking while listening, speaking during calls |
-| `JARVIS_CAPTIONS` | on while silent; `1` also shows them when Jarvis speaks |
+| `JARVIS_CAPTIONS` | off: `1` shows captions above the character (always on when `JARVIS_TTS=off`) |
 | `JARVIS_MEETING_NOTICE_MIN` | `5`: minutes before a meeting that Jarvis mentions it (`0` = off) |
 | `JARVIS_CLAUDE_MIN_SEC` | `20`: a Claude Code task shorter than this is not announced |
 | `JARVIS_QUIET_MS` | `1000`: how long a pause ends what you are saying. Raise it (`1300`) if you get cut off mid-sentence |

@@ -157,9 +157,9 @@ const send = (msg) => {
   }
   return win && !win.isDestroyed() && win.webContents.send('state', msg);
 };
-// Silent (the default, JARVIS_TTS=off): Jarvis never speaks. Answers and questions appear in the caption bubble instead.
-const silent = () => (process.env.JARVIS_TTS || 'off') === 'off';
-// Captions: what was heard, what is being done, what was said. Always on when silent; JARVIS_CAPTIONS=1 adds them to the voice.
+// Silent (JARVIS_TTS=off): Jarvis never speaks; answers and questions appear in the caption bubble instead.
+const silent = () => process.env.JARVIS_TTS === 'off';
+// Captions (off by default: voice only): what was heard, what is being done, what was said. On when silent or JARVIS_CAPTIONS=1.
 const captionsOn = () => silent() || process.env.JARVIS_CAPTIONS === '1';
 const caption = (c) => captionsOn() && win && !win.isDestroyed() && win.webContents.send('caption', c);
 // The arrow: control.js gives a button's screen rectangle; the window draws it in its own coordinates.
