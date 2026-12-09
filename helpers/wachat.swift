@@ -87,6 +87,11 @@ case "focus-composer":
 case "press-send":
   guard let id = byId.keys.first(where: { $0.contains("SendButton") }), let b = byId[id] else { print("no send button"); exit(2) }
   print(AXUIElementPerformAction(b, "AXPress" as CFString) == .success ? "pressed" : "failed")
+case "send-frame":
+  // Where the Send button is (global top-left points): Jarvis points an arrow at it. It exists only once the box has text.
+  guard let id = byId.keys.first(where: { $0.contains("SendButton") }), let b = byId[id], let at = pos(b), let sv = attr(b, "AXSize"), CFGetTypeID(sv) == AXValueGetTypeID() else { print("no send button"); exit(2) }
+  var bs = CGSize.zero; AXValueGetValue(sv as! AXValue, .cgSize, &bs)
+  print("\(at.x) \(at.y) \(bs.width) \(bs.height)")
 case "clear-search":
   guard let b = byId["TokenizedSearchBar_DeleteButton"] else { print("nothing to clear"); exit(0) }
   print(AXUIElementPerformAction(b, "AXPress" as CFString) == .success ? "cleared" : "failed")

@@ -33,7 +33,7 @@ function startDoubleTap() {
   ensure('doubletap').then((bin) => {
     helper = spawn(bin);
     helper.stdout.on('data', (d) => d.toString().includes('double') && win.webContents.send('toggle'));
-    helper.stderr.on('data', (d) => { console.error(d.toString()); if (!toldAccessibility) { toldAccessibility = true; speech.speak(PROBLEMS.accessibility); } });
+    helper.stderr.on('data', (d) => { console.error(d.toString()); if (!toldAccessibility) { toldAccessibility = true; tell(PROBLEMS.accessibility); } });
   }).catch((e) => console.error(`${e.message} Double-tap Control is off; Option+Space still works.`));
 }
 
@@ -92,7 +92,7 @@ function startWake() {
         if (line === 'wake') { console.log(`${stamp()} [wake] name heard`); win.webContents.send('wake'); }
         else if (line.startsWith('note:')) console.log(`${stamp()} [wake] ${line.slice(5).trim()}`);
         else if (line.startsWith('heard:')) { if (process.env.JARVIS_WAKE_DEBUG === '1') console.log(`${stamp()} wake word heard: ${line.slice(6).trim()}`); }
-        else if (line.startsWith('error:')) { console.error(line); speech.speak(PROBLEMS.wake); }
+        else if (line.startsWith('error:')) { console.error(line); tell(PROBLEMS.wake); }
       }
     });
     execFile('open', ['-n', '-g', app, '--stdin', cmd, '--stdout', ev, '--stderr', err, '--args', assistantName().toLowerCase(), ...(wakeEnabled() ? [] : ['--stt-only'])]);
@@ -141,7 +141,7 @@ const spokenError = (message) => {
   if (/fetch failed|ENOTFOUND|ECONN|network|timed out|aborted/i.test(message)) return 'I cannot reach the internet, sir.';
   return 'Something went wrong, sir.';
 };
-const oops = (e) => { console.error(e); send({ state: 'idle' }); return speech.speak(spokenError(String(e && e.message || e))); };
+const oops = (e) => { console.error(e); send({ state: 'idle' }); return tell(spokenError(String(e && e.message || e))); };
 
 // Barge-in: while Jarvis talks, the name detector keeps listening, so saying his name cuts him off and he listens to you.
 // Not while the reply itself contains the name (he would hear himself). JARVIS_BARGE_IN=0 turns it off.
@@ -157,9 +157,21 @@ const send = (msg) => {
   }
   return win && !win.isDestroyed() && win.webContents.send('state', msg);
 };
-// Optional captions (JARVIS_CAPTIONS=1): what was heard, what is being done, what was said. Off by default: voice only.
-const captionsOn = () => process.env.JARVIS_CAPTIONS === '1';
+// Silent (the default, JARVIS_TTS=off): Jarvis never speaks. Answers and questions appear in the caption bubble instead.
+const silent = () => (process.env.JARVIS_TTS || 'off') === 'off';
+// Captions: what was heard, what is being done, what was said. Always on when silent; JARVIS_CAPTIONS=1 adds them to the voice.
+const captionsOn = () => silent() || process.env.JARVIS_CAPTIONS === '1';
 const caption = (c) => captionsOn() && win && !win.isDestroyed() && win.webContents.send('caption', c);
+// The arrow: control.js gives a button's screen rectangle; the window draws it in its own coordinates.
+// shortcut: one window on one display, so a button on another display gets no arrow; upgrade with a window per display if needed.
+require('./control').setPointer((r) => {
+  if (!win || win.isDestroyed()) return;
+  const b = win.getBounds();
+  win.webContents.send('pointer', { x: r.x - b.x, y: r.y - b.y, w: r.w, h: r.h });
+  console.log(`${stamp()} [pointer] arrow to ${Math.round(r.x)},${Math.round(r.y)} (window at ${b.x},${b.y})`);
+});
+// Every spoken line goes through here: shown as a caption, and spoken only when Jarvis has a voice.
+const tell = (text) => { caption({ reply: text }); return silent() ? Promise.resolve() : speech.speak(text); };
 const TOOL_WORDS = { github_overview: 'Checking GitHub', github_repo_status: 'Checking the repository', github_create_issue: 'Preparing the issue', find_files: 'Looking for files',
   read_file: 'Reading the file', read_page: 'Reading the page', search_web: 'Searching the web', daily_briefing: 'Preparing your briefing', weather: 'Checking the weather',
   news: 'Reading the news', wikipedia: 'Looking it up', look_at_screen: 'Looking at your screen', gmail_unread: 'Checking Gmail', calendar_events: 'Checking your calendar' };
@@ -183,7 +195,7 @@ async function handleAudio(buf) {
     caption({ you });
     // Slow request (research, a briefing, WhatsApp): say "One moment" so silence does not feel like a hang. JARVIS_FILLER=0 turns it off.
     let filling = null;
-    if (process.env.JARVIS_FILLER !== '0') fillerTimer = setTimeout(() => { if (mine === turn) filling = quiet() ? null : speech.filler(); }, Number(process.env.JARVIS_FILLER_MS) || 3500); // a reply must wait for a filler to finish: 2.5 s held up replies ready at 3 s
+    if (!silent() && process.env.JARVIS_FILLER !== '0') fillerTimer = setTimeout(() => { if (mine === turn) filling = quiet() ? null : speech.filler(); }, Number(process.env.JARVIS_FILLER_MS) || 3500); // a reply must wait for a filler to finish: 2.5 s held up replies ready at 3 s
     jarvis = await ask(you, { stats, onTool: (name, args) => { tools.push({ name, args }); if (mine === turn && TOOL_WORDS[name]) caption({ doing: TOOL_WORDS[name] }); } });
     t2 = Date.now();
     clearTimeout(fillerTimer);
@@ -194,6 +206,8 @@ async function handleAudio(buf) {
     if (!jarvis) return send({ state: 'idle' }); // an action that needs no words
     caption({ reply: jarvis });
     if (quiet()) { notify(jarvis); send({ state: 'idle' }); return; } // a call is using the microphone: do not talk into it
+    // Silent: the caption is the answer. A question still opens the mic for a spoken "yes".
+    if (silent()) return send({ state: 'idle', followUp: process.env.JARVIS_FOLLOW_UP !== '0' && !audio.state.call && /\?\s*$/.test(jarvis) });
     send({ state: 'speaking', bargeIn: bargeIn() && !new RegExp(`\\b${assistantName()}\\b`, 'i').test(jarvis) });
     spokeAt = Date.now();
     await speech.speak(jarvis, { onStart: (engine) => { heardAt = Date.now(); voice = engine; } });
@@ -219,6 +233,7 @@ async function announce(text, tries = 0) {
   const mine = turn;
   caption({ reply: text });
   if (quiet()) { notify(text); return; } // a call is using the microphone: show it instead
+  if (silent()) return;
   send({ state: 'speaking', bargeIn: bargeIn() && !new RegExp(`\\b${assistantName()}\\b`, 'i').test(text) }); // "…in jarvis, sir" must not wake it
   await speech.speak(text);
   if (mine === turn) send({ state: 'idle' });
@@ -283,10 +298,10 @@ if (gotLock) app.whenReady().then(async () => {
   startDoubleTap();
   startWake();
   warmOcr();
-  speech.warm();
+  if (!silent()) speech.warm(); // no voice: the Kokoro worker never starts
   ducker.recover().catch(() => {}); // a crash while the volume was lowered must not leave it low
   if (wakeEnabled() || process.env.JARVIS_DUCK !== '0') audio.start();
-  if (process.env.JARVIS_FILLER !== '0') speech.warmFillers();
+  if (!silent() && process.env.JARVIS_FILLER !== '0') speech.warmFillers();
   // Holiday and birthday calendars are slow to search: read them early, but only if Calendar is already open (never launch it unasked).
   setTimeout(() => execFile('pgrep', ['-x', 'Calendar'], (err) => { if (!err) runTool('calendar_events', { days: 1 }); }), 20000).unref?.();
   events.on('announce', (text) => announce(text));
@@ -300,7 +315,7 @@ if (gotLock) app.whenReady().then(async () => {
     if (aecMode() !== 'off') wakeSend('aec off'); // the recording needs the microphone untouched
   }); // talking again also stops any action in progress
   ipcMain.on('listen-end', () => { busy = false; wakeListening(true); restoreVolume(); resumeAec(); }); // recording ended with nothing said
-  ipcMain.on('problem', (_e, kind) => PROBLEMS[kind] && speech.speak(PROBLEMS[kind]));
+  ipcMain.on('problem', (_e, kind) => PROBLEMS[kind] && tell(PROBLEMS[kind]));
   ipcMain.on('log', (_e, msg) => console.log(`${stamp()} [ui] ${String(msg).slice(0, 200)}`)); // the page's own notes for the log
   ipcMain.on('audio', (_e, buf, mode) => { restoreVolume(); setTimeout(resumeAec, 1500); cue('Pop'); return mode === 'dictate' ? handleDictation(buf) : handleAudio(buf); });
   ipcMain.on('interactive', (_e, on) => win.setIgnoreMouseEvents(!on, { forward: true }));

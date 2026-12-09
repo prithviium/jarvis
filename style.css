@@ -44,3 +44,7 @@ body { font: 13px/1.4 -apple-system, "SF Pro Text", sans-serif; color: #e8f6ff; 
 #caption .you::before { content: "You: "; color: #8ee765; }
 #caption .doing { margin-top: 4px; color: #c8f553; font-style: italic; }
 #caption .reply { margin-top: 4px; }
+
+/* The arrow Jarvis flies at the button you need to press next. Never catches clicks: the click must reach the app below. */
+#pointer { position: fixed; inset: 0; pointer-events: none; overflow: visible; filter: drop-shadow(0 4px 8px rgba(0, 0, 0, .45)); }
+#pointer[hidden] { display: none; }

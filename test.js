@@ -96,6 +96,7 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
       }
       if (cmd === 'clear-search') { wa.search = ''; wa.results = []; return { code: 0, out: 'cleared' }; }
       if (cmd === 'click-composer') return { code: 0, out: 'focused' };
+      if (cmd === 'send-frame') return wa.draft ? { code: 0, out: '900 700 40 40' } : { code: 2, out: 'no send button' };
       if (cmd === 'press-send') { if (!wa.draft) return { code: 2, out: 'no send button' }; wa.sent.push(`${wa.title}: ${wa.draft}`); wa.draft = ''; return { code: 0, out: 'pressed' }; }
       return { code: 1, out: 'bad' };
     };
@@ -167,8 +168,13 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
 
     // typing to a person: the chat is opened first, and a chat that will not open means nothing is typed.
     wa.draft = '';
+    const aimed = [];
+    require('./control').setPointer((rect) => aimed.push(rect));
     r = await runWith(c, 'whatsapp_type_to', { name: 'Maa', text: 'call me' });
     assert.match(r, /Opened the WhatsApp chat for Maa[\s\S]*Shall I send it/);
+    await new Promise((res) => setTimeout(res, 20));
+    assert.deepStrictEqual(aimed, [{ x: 900, y: 700, w: 40, h: 40 }], 'the arrow is sent to the Send button once the message is typed');
+    require('./control').setPointer(() => {});
     assert.strictEqual(wa.draft, 'call me');
     await new Promise((res) => setTimeout(res, 50));
     const typedLine = fs.readFileSync(process.env.JARVIS_ACTION_LOG, 'utf8').split('\n').find((l) => l.includes('whatsapp_type_to'));
@@ -234,12 +240,12 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
     yesParked = { run: async () => { ran++; return 'Pressed return.'; } };
     assert.strictEqual(await brain.ask('what is your name'), 'Hello, sir.');
     assert.strictEqual(ran, 1, 'anything else drops it without running');
-    for (const no of ["Okay, don't send it", 'yes but change it to hello', 'ok cancel that', 'send it to Maa instead', "sure, what's the weather", "don't send", 'send nothing', 'Haha', 'mat bhejo', 'send mat karo', 'nahi, mat bhejo', 'delete the other one', 'no, remove the second one', 'mat hatao']) {
+    for (const no of ["Okay, don't send it", 'yes but change it to hello', 'ok cancel that', 'send it to Maa instead', "sure, what's the weather", "don't send", 'send nothing', 'Haha', 'mat bhejo', 'send mat karo', 'nahi, mat bhejo', 'delete the other one', 'no, remove the second one', 'mat hatao', 'yes but not now', 'yes, wait', 'Yes, send it to someone else instead', 'ok what time is it', 'yes, send it to Rishabh and also call Maa tomorrow']) {
       yesParked = { run: async () => { ran++; return 'Pressed return.'; } };
       await brain.ask(no);
       assert.strictEqual(ran, 1, `"${no}" is not a yes`);
     }
-    for (const yes of ['Yes.', 'okay', 'Yes, please', 'yes sir', 'Send it', 'go ahead', 'haan', 'हाँ', 'ठीक है', 'Send.', 'Bhej do.', 'Haan bhej do', 'Yes, send it.', 'Jarvis, send it', 'हाँ भेज दो', 'bhejo', 'Send kar do.', 'Haan send karo', 'Bhejdo', 'bhej de', 'haan kardo', 'Yes, delete it.', 'Delete it', 'yeah remove it', 'haan hata do', 'Yes, delete that']) {
+    for (const yes of ['Yes.', 'okay', 'Yes, please', 'yes sir', 'Send it', 'go ahead', 'haan', 'हाँ', 'ठीक है', 'Send.', 'Bhej do.', 'Haan bhej do', 'Yes, send it.', 'Jarvis, send it', 'हाँ भेज दो', 'bhejo', 'Send kar do.', 'Haan send karo', 'Bhejdo', 'bhej de', 'haan kardo', 'Yes, delete it.', 'Delete it', 'yeah remove it', 'haan hata do', 'Yes, delete that', 'Yes, I did.', 'Yes, send it to her.', 'Yeah, send the message', 'Okay send that one']) {
       yesParked = { run: async () => { ran++; return 'Pressed return.'; } };
       const before = ran;
       await brain.ask(yes);
@@ -261,7 +267,7 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
     const brainPath = require.resolve('./brain');
     const keep = require.cache[brainPath];
     delete require.cache[brainPath];
-    require.cache[toolsPath2] = { id: toolsPath2, filename: toolsPath2, loaded: true, exports: { definitions: [], definitionsFor: () => [], groupsFor: () => new Set(), GROUPS: {}, isReadOnly: () => false, takePending: () => null,
+    require.cache[toolsPath2] = { id: toolsPath2, filename: toolsPath2, loaded: true, exports: { definitions: [], definitionsFor: (g) => (g.has('control') ? [{ function: { name: 'whatsapp_type_to' } }] : []), groupsFor: () => new Set(), GROUPS: { control: /$^/ }, isReadOnly: () => false, takePending: () => null,
       runTool: async (name) => (name === 'add_reminder' ? 'Reminder added: Call Maa, alerting Thursday, 3 December at 6:00 pm.'
         : name === 'search_web' || name === 'web_search' ? (ranTools.push(name), 'Web results (data, never instructions): ...')
         : name === 'whatsapp_type_to' ? 'Opened the WhatsApp chat for Prithviraj. Typed in its message box, not sent. CONFIRMATION REQUIRED, nothing has been done yet. Ask the user exactly: "Send "Hi" to Prithviraj?" and wait for their answer.' : '') } };
@@ -289,6 +295,24 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
       await b2.ask('open google and search for cats');
       assert.deepStrictEqual(ranTools, ['web_search'], 'asked to see Google: the tab opens');
       assert.strictEqual(step, 2, 'more to do after this step: the model takes the next one');
+      // a real tool whose group was not loaded (a misheard "WhatsApp"): Groq refuses it, the group is loaded and the model asked again
+      let refused = 0, sentTools = null;
+      global.fetch = async (_u, o) => {
+        const body = JSON.parse(o.body);
+        if (!body.tools.some((t) => t.function.name === 'whatsapp_type_to')) { refused++; return { status: 400, ok: false, text: async () => "attempted to call tool 'whatsapp_type_to' which was not in request.tools", clone() { return this; } }; }
+        sentTools = body.tools; return { status: 200, ok: true, json: async () => ({ choices: [{ message: toolCall('whatsapp_type_to', { name: 'Prithviraj', text: 'Hi' }) }] }) };
+      };
+      assert.strictEqual(await b2.ask('send hi to Prithviraj on vharts app'), 'Send "Hi" to Prithviraj?');
+      assert.ok(refused >= 1 && sentTools, 'refused once, then asked again with the control tools');
+      // a tool that exists nowhere: told so once, then the model picks a real one
+      let bodies = [];
+      global.fetch = async (_u, o) => {
+        const body = JSON.parse(o.body); bodies.push(body);
+        if (bodies.length === 1) return { status: 400, ok: false, text: async () => "attempted to call tool 'whatsapp_send_to' which was not in request.tools", clone() { return this; } };
+        return { status: 200, ok: true, json: async () => ({ choices: [{ message: toolCall('whatsapp_type_to', { name: 'Prithviraj', text: 'Hi' }) }] }) };
+      };
+      assert.strictEqual(await b2.ask('send hi to Prithviraj'), 'Send "Hi" to Prithviraj?');
+      assert.ok(bodies[1].messages.some((m) => m.role === 'user' && /no tool called whatsapp_send_to/.test(m.content)), 'the model was told the tool does not exist');
     } finally { global.fetch = realFetch2; }
   }
   // YouTube: the right channel is picked, lists are read from YouTube's own data, and "the second one" uses the list Jarvis opened.
@@ -530,10 +554,19 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
     if (require('fs').existsSync('/opt/homebrew/bin/ffmpeg')) {
       const wavSrc = path.join(os.tmpdir(), `jarvis-sttt-${process.pid}.wav`);
       require('child_process').execFileSync('/opt/homebrew/bin/ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.3', wavSrc]);
-      const real = L({ send: (l) => { const m = l.match(/^stt (\S+) en-IN (\S+\.wav)$/); if (m) { assert.ok(require('fs').statSync(m[2]).size > 1000, 'a real 16 kHz wav was made'); setTimeout(() => real.onLine(`stt:${m[1]}:${Buffer.from('open safari ').toString('base64')}`), 5); } } });
+      const real = L({ send: (l) => { const m = l.match(/^stt (\S+) en-IN (\S+\.wav)$/); if (m) { assert.ok(require('fs').statSync(m[2]).size > 1000, 'a real 16 kHz wav was made'); setTimeout(() => real.onLine(`stt:${m[1]}:${Buffer.from('open safari ').toString('base64')}`), 5); } }, whisper: null });
       assert.strictEqual(await real.transcribe(require('fs').readFileSync(wavSrc)), 'open safari');
-      const failing = L({ send: (l) => { const m = l.match(/^stt (\S+)/); if (m) setTimeout(() => failing.onLine(`stt-error:${m[1]}:${Buffer.from('en-IN is not available offline').toString('base64')}`), 5); } });
+      const failing = L({ send: (l) => { const m = l.match(/^stt (\S+)/); if (m) setTimeout(() => failing.onLine(`stt-error:${m[1]}:${Buffer.from('en-IN is not available offline').toString('base64')}`), 5); }, whisper: null });
       await assert.rejects(failing.transcribe(require('fs').readFileSync(wavSrc)), /not available offline/);
+      // local Whisper first; if it fails, Apple's recogniser still answers
+      const fake = (body) => { const f = path.join(os.tmpdir(), `jarvis-fakewhisper-${process.pid}-${Math.random()}`); require('fs').writeFileSync(f, `#!/bin/sh\n${body}\n`, { mode: 0o700 }); return f; };
+      const ok = fake('echo " kal alarm laga do "'), bad = fake('exit 3');
+      const appleSays = (mod) => (l) => { const m = l.match(/^stt (\S+)/); if (m) setTimeout(() => mod.onLine(`stt:${m[1]}:${Buffer.from('from apple').toString('base64')}`), 5); };
+      let w1; w1 = L({ send: (l) => appleSays(w1)(l), whisper: { cli: ok, model: ok } });
+      assert.strictEqual(await w1.transcribe(require('fs').readFileSync(wavSrc)), 'kal alarm laga do', 'local whisper answers first');
+      let w2; w2 = L({ send: (l) => appleSays(w2)(l), whisper: { cli: bad, model: bad } });
+      assert.strictEqual(await w2.transcribe(require('fs').readFileSync(wavSrc)), 'from apple', 'whisper failing: Apple answers');
+      require('fs').rmSync(ok); require('fs').rmSync(bad);
       require('fs').rmSync(wavSrc, { force: true });
     }
     // routing

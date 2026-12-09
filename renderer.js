@@ -112,6 +112,34 @@ window.jarvis.onCaption((c) => {
   cap.hidden = false;
   capTimer = setTimeout(() => { cap.hidden = true; }, c.reply ? 9000 : 30000);
 });
+// ---- Pointer: an arrow flies out of the character and points at the button you should press next (WhatsApp's Send). ----
+const ptr = $('pointer');
+const ptrArrow = ptr.querySelector('.arrow'), ptrTrail = ptr.querySelector('.trail'), ptrRing = ptr.querySelector('.ring');
+let aim = null; // { x, y, w, h, at } in window points
+window.jarvis.onPointer((r) => { aim = r && { ...r, at: performance.now() }; ptr.hidden = !aim; });
+window.jarvis.onState((s) => { if (s.state === 'listening' || s.state === 'thinking') { aim = null; ptr.hidden = true; } });
+const ease = (t) => 1 - (1 - t) ** 3;
+function drawPointer(from) {
+  if (!aim) return;
+  const age = performance.now() - aim.at;
+  if (age > 12000) { aim = null; ptr.hidden = true; return; }
+  const cx = aim.x + aim.w / 2, cy = aim.y + aim.h / 2;
+  const ang = Math.atan2(cy - from.y, cx - from.x);
+  // stop just outside the button so the tip never covers what you click
+  const gap = Math.max(aim.w, aim.h) / 2 + 10;
+  const bob = age > 700 ? Math.sin((age - 700) / 160) * 5 : 0;
+  const tx = cx - Math.cos(ang) * (gap + bob), ty = cy - Math.sin(ang) * (gap + bob);
+  const k = ease(Math.min(1, age / 700));
+  const x = from.x + (tx - from.x) * k, y = from.y + (ty - from.y) * k;
+  ptrArrow.setAttribute('transform', `translate(${x} ${y}) rotate(${ang * 180 / Math.PI})`);
+  // a curved dotted trail from the character, bending a little like a thrown dart
+  const mx = (from.x + x) / 2 - Math.sin(ang) * 40, my = (from.y + y) / 2 + Math.cos(ang) * 40;
+  ptrTrail.setAttribute('d', `M ${from.x} ${from.y} Q ${mx} ${my} ${x} ${y}`);
+  const pulse = age > 700 ? ((age - 700) % 1200) / 1200 : 0;
+  ptrRing.setAttribute('cx', cx); ptrRing.setAttribute('cy', cy);
+  ptrRing.setAttribute('r', age > 700 ? gap - 6 + pulse * 14 : 0);
+  ptrRing.setAttribute('opacity', 1 - pulse);
+}
 // Drag the character to move it.
 let drag = null;
 let justDragged = false;
@@ -208,6 +236,7 @@ function frame(now) {
     cap.style.transform = `translate(${cx}px, ${cy}px)`;
   }
 
+  drawPointer(p);
   updateInteractive();
   requestAnimationFrame(frame);
 }

@@ -36,7 +36,15 @@ const POLITE = '(?:\\W+(?:please|sir|now|thanks|thank you|go ahead|do it|send it
 const YES_EN = new RegExp(`^\\W*(?:jarvis\\W+)?(?:yes|yeah|yep|yup|sure|confirm|go ahead|do it|send it|send|ok|okay|haan|han|haa|ji|theek hai|thik hai|kar do|kardo|bhej do|bhej de|bhejo|bhejdo|delete it|remove it|hata do|hatao|mita do)${POLITE}`, 'i');
 const HI = '(?:हाँ|हां|जी|ठीक है|ठीक|कर दो|भेज दो|भेजो)';
 const YES_HI = new RegExp(`^[\\s.,!?]*${HI}(?:[\\s.,!?]+${HI})*[\\s.,!?]*$`);
-const isYes = (text) => YES_EN.test(text) || YES_HI.test(text);
+// A clear yes plus a few harmless words ("Yes, I did", "yes, send it to her": often a misheard "send it") is still a yes.
+// Anything that changes or doubts the action is not.
+const YES_LEAD = /^\W*(?:jarvis\W+)?(yes|yeah|yep|yup|haan|han|ji|sure|okay|ok)\b\W*(.*)$/i;
+const NOT_YES = /\b(no|not|don'?t|do not|never|but|cancel|change|instead|wait|stop|hold|mat|nahi|nahin|what|which|who|other|else|first|second)\b|\?/i;
+const isYes = (text) => {
+  if (YES_EN.test(text) || YES_HI.test(text)) return true;
+  const m = String(text).match(YES_LEAD);
+  return !!m && !NOT_YES.test(m[2]) && (m[2].match(/[\p{L}\p{N}']+/gu) || []).length <= 4;
+};
 // Anything that may need a follow-up step or a spoken answer (a question, "and/then", or words like send/type/write that continue after opening something) takes the normal two-call path.
 const ASKS_SOMETHING = /\?|\b(and|then|also|after|before|send|type|write|reply|text|tell|ask|say|read|check|click|press|play|search|find|what|how|when|who|where|bhejo|bhej|likho|likh|batao|bata|dikhao|padho|kya|kaun|kab|kahan|kaise|aur|phir|fir)\b|[\u0900-\u097F]/i; // includes common Hinglish words and any Devanagari
 
@@ -277,6 +285,12 @@ async function ask(userText, { onTool, stats = {} } = {}) {
       msg = await chat(messages, [...definitionsFor(groups), USE_TOOLS]);
       stats.llm.push({ ms: Date.now() - started, model: answeredBy });
     } catch (e) {
+      // The model called a real tool whose group was not loaded (e.g. "WhatsApp" misheard, so no keyword matched): load it, ask again.
+      const lost = String(e.message).match(/attempted to call tool '(\w+)' which was not in request\.tools/)?.[1];
+      const g = lost && Object.keys(GROUPS).find((k) => !groups.has(k) && definitionsFor(new Set([k])).some((d) => d.function.name === lost));
+      if (g) { groups.add(g); console.log(`[brain] loaded the ${g} tools for ${lost}`); continue; }
+      // A tool that does not exist at all (it once invented whatsapp_send_to): say so once and let it pick a real one.
+      if (lost && !g && !messages.some((m) => String(m.content).startsWith('(There is no tool called'))) { messages.push({ role: 'user', content: `(There is no tool called ${lost}. Use only the tools you have.)` }); continue; }
       // A question that got no answer must not stay in the history, or the next request answers it instead of the new one.
       if (history.at(-1)?.role === 'user' && history.at(-1).content === userText) history.pop();
       throw e;

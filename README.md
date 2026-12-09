@@ -75,7 +75,8 @@ Speak any mix. Speech recognition detects the language by itself and writes Hind
 Speech recognition (Whisper) is good but spells unusual names by sound: "Claude" can come out as "Clawed" or "Cloud". JARVIS fixes this after hearing, not before:
 - **Apps:** `open_app` falls back to a partial match, then to the installed app that sounds most like what it heard (consonant skeleton plus edit distance, `fuzzy.js`).
 - **WhatsApp contacts:** the name is snapped to your `JARVIS_VOCAB` list and your Mac's Contacts app (read once, only on your Mac; allow the Contacts prompt). Sync your phone contacts to the Mac (e.g. a Google account in Internet Accounts) for this to cover everyone.
-- **No text on screen by default:** Jarvis only speaks, and the character's look (glow, mouth, eyes) shows what it is doing (`JARVIS_CAPTIONS=1` adds captions). Problems are spoken too, in plain words. With `JARVIS_WAKE_DEBUG=1` the log file shows what it heard.
+- **Silent by default:** Jarvis never speaks. What it heard, what it is doing and its answers or questions appear in a small bubble above the character; you still answer by voice ("yes, send it"). `JARVIS_TTS=orpheus` (or `kokoro`, `say`) turns the voice back on.
+- **It points at your next step:** when only you should finish a task (WhatsApp's Send button after Jarvis types a message), an animated arrow flies out of the character and points at that button. Click it, or say "yes". With `JARVIS_WAKE_DEBUG=1` the log file shows what it heard.
 
 ## More skills
 
@@ -112,13 +113,19 @@ Everything a file, page, search result or GitHub title says is treated as data, 
 - **Fast commands skip the model:** whole, unambiguous commands run directly on your Mac in tens of milliseconds instead of waiting 1 to 12 seconds on the network: "open Notes" (only an app that is exactly installed), "volume up / down / to 30", "mute", "pause / next song" (only when Spotify or Music is open), "scroll down", "go to the top", "lock the screen", "dark mode on", "what time is it", "what's the date", and "send it" with WhatsApp in front. Anything with an extra clause ("open Spotify and play…") or an unknown name ("open YouTube") still goes to the model. If a fast command fails Jarvis says so; it never retries through the model, so nothing runs twice.
 - **Several lookups at once:** independent lookups (a briefing, two searches) run at the same time; anything that acts runs in order.
 - **Longer memory of the conversation:** the last 8 messages go with each request as before, and older turns are kept as a few short lines, so "what did I ask you earlier?" still works.
-- **Captions (optional):** `JARVIS_CAPTIONS=1` shows a small bubble above the character with what it heard, what it is doing ("Checking GitHub…") and what it said. Off by default: Jarvis is voice-first.
+- **Captions:** a small bubble above the character with what it heard, what it is doing ("Checking GitHub…") and what it said. Always on while Jarvis is silent; `JARVIS_CAPTIONS=1` keeps them with a voice too.
 
 ## Hearing you offline
 
 Your voice is turned into text by Groq Whisper (the cloud) by default. Jarvis can also do it **entirely on this Mac** with Apple's on-device recogniser, which runs inside the wake helper (so it needs no new permission and no download). It takes about 0.2 to 0.5 seconds per command in my tests, with no internet at all.
 - **`JARVIS_STT`:** `auto` (default) cloud first, and offline when the cloud is rate limited, unreachable or failing, or when there is no `GROQ_API_KEY`; `cloud` never uses it; `local` always does (nothing leaves the Mac, but see the limits). A bad request is never retried offline.
-- **English only, offline:** Apple's engine works offline for English (en-IN by default, `JARVIS_STT_LOCALE=en-US` to change), not for Hindi or Hinglish: those need the cloud (or a downloaded model such as Whisper, not built in). So `local` mode is for English speakers or for when you are offline.
+- **Local Whisper (English and Hindi, optional):** if whisper.cpp and the `large-v3-turbo` model are in `~/Library/Application Support/JARVIS/whisper.cpp`, offline speech uses them first (on the GPU, about 2 s per command, ~900 MB memory while it works, no rate limit). Setup, once:
+  ```bash
+  cd ~/Library/Application\ Support/JARVIS && git clone --depth 1 https://github.com/ggml-org/whisper.cpp && cd whisper.cpp
+  cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j --target whisper-cli
+  curl -L -o models/ggml-large-v3-turbo-q5_0.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
+  ```
+- **Without it, English only:** Apple's engine works offline for English (en-IN by default, `JARVIS_STT_LOCALE=en-US` to change), not for Hindi or Hinglish. It is also the backup if local Whisper fails.
 - **Names:** if you set `JARVIS_VOCAB` (names of contacts or apps), they are given to the recogniser as words to expect. Off by default: in testing, hinting it with every installed app made it double words ("WhatsApp WhatsApp chat") without helping.
 - **Needs `ffmpeg`** (free: `brew install ffmpeg`) to convert the recording; without it Jarvis just keeps using the cloud.
 - **Speech Recognition permission:** the helper app ("Jarvis Wake Word") needs System Settings > Privacy & Security > Speech Recognition switched on. If you rebuild it (its code changes), macOS may reset this and you must switch it on again; Jarvis then says it cannot hear its name.
@@ -130,7 +137,7 @@ Jarvis's thinking runs on Groq's free tier, which has rate limits. If you also r
 - **Any OpenAI-compatible local server works:** Ollama (default, `http://127.0.0.1:11434/v1`), llama.cpp's `llama-server`, LM Studio, `mlx_lm.server`. Set `JARVIS_LOCAL_URL` for a different address, and `JARVIS_LOCAL_MODEL` to choose a model (otherwise it picks a chat model from what the server lists, never an embedding model).
 - **Setup with Ollama** (free and open source): install it from ollama.com, run `ollama pull qwen2.5:7b` (4.7 GB; `qwen2.5:3b` is about 2 GB and faster but a weaker tool user) and keep `ollama serve` running. On a 16 GB Mac the 7B model is a good fit.
 - **`JARVIS_BRAIN`:** `auto` (default) cloud first, local as backup; `cloud` never uses the local model; `local` always does, and it is also used when there is no `GROQ_API_KEY`. `JARVIS_LOCAL_TIMEOUT_MS` (90000) allows for the first request loading the model.
-- **Not covered yet:** speech-to-text (Groq Whisper) and "look at my screen" (Groq vision) still need the internet, so a fully offline Jarvis still needs local speech recognition. Replies from a small local model are plainer and its Hindi is weaker.
+- **Not covered yet:** "look at my screen" (Groq vision) still needs the internet. Replies from a small local model are plainer and its Hindi is weaker.
 
 ## Music, videos and calls
 
@@ -173,14 +180,14 @@ Needs the **Accessibility** permission (typing/clicking) and **Automation** for 
 | `JARVIS_USER_NAME` | `sir` |
 | `JARVIS_TTS_VOICE` | `troy` (also `daniel`, `austin`, `autumn`, `diana`, `hannah`) |
 | `JARVIS_KOKORO_VOICE` | `bm_george` (British male; also `bm_lewis`, `bm_daniel`, `bm_fable`, `af_heart`, `af_bella`) |
-| `JARVIS_TTS` | unset = Orpheus, then Kokoro, then macOS. `kokoro` = offline only (no daily limit). `say` = macOS voice only |
+| `JARVIS_TTS` | unset or `off` = silent (captions only). `orpheus` = Orpheus, then Kokoro, then macOS. `kokoro` = offline only (no daily limit). `say` = macOS voice only |
 | `JARVIS_VOICE` | `Daniel`, the macOS fallback voice (`say -v '?'` lists them) |
 | `JARVIS_CONTROL_APPS` | `Google Chrome,Safari,WhatsApp,Spotify,Music,Notes` |
 | `JARVIS_VOCAB` | none. Comma-separated names (contacts, apps) so speech recognition spells them right |
 | `JARVIS_CITY` | none (used when you just say "the weather") |
 | `JARVIS_HOTKEY` | `Alt+Space` |
 | `JARVIS_MODEL` | `openai/gpt-oss-120b` |
-| `JARVIS_STT` / `JARVIS_STT_LOCALE` | auto / en-IN: speech-to-text engine (cloud, offline Apple recogniser, or both) |
+| `JARVIS_STT` / `JARVIS_STT_LOCALE` | auto / en-IN: speech-to-text engine (cloud, offline local Whisper / Apple recogniser, or both) |
 | `JARVIS_BRAIN` / `JARVIS_LOCAL_URL` / `JARVIS_LOCAL_MODEL` | auto / `http://127.0.0.1:11434/v1` / picked from the server: the local backup model |
 | `JARVIS_FALLBACK_MODEL` | `openai/gpt-oss-20b` (used when the main one is slow, busy or rate limited) |
 | `JARVIS_LLM_TIMEOUT_MS` | `6000`: how long to wait for the main model before asking the fallback |
@@ -189,7 +196,7 @@ Needs the **Accessibility** permission (typing/clicking) and **Automation** for 
 | `JARVIS_FOLLOW_UP` | on: listen for the answer when Jarvis asks a question (`0` = off) |
 | `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` | none: free keys from developer.spotify.com, for playing exact songs |
 | `JARVIS_AEC` / `JARVIS_DUCK` / `JARVIS_CALL_SPEAK` | auto / on / off: echo cancellation while playing, volume ducking while listening, speaking during calls |
-| `JARVIS_CAPTIONS` | off: `1` shows captions above the character |
+| `JARVIS_CAPTIONS` | on while silent; `1` also shows them when Jarvis speaks |
 | `JARVIS_MEETING_NOTICE_MIN` | `5`: minutes before a meeting that Jarvis mentions it (`0` = off) |
 | `JARVIS_CLAUDE_MIN_SEC` | `20`: a Claude Code task shorter than this is not announced |
 | `JARVIS_QUIET_MS` | `1000`: how long a pause ends what you are saying. Raise it (`1300`) if you get cut off mid-sentence |
@@ -211,7 +218,7 @@ Needs the **Accessibility** permission (typing/clicking) and **Automation** for 
 - `youtube.js` YouTube channels, search and "play the Nth one" from YouTube's own data
 - `spotify.js` exact tracks and albums through the Spotify search API
 - `helpers/discord.swift` Discord mute, deafen and leave through accessibility
-- `localstt.js` offline speech-to-text (ffmpeg plus the wake helper's on-device recogniser)
+- `localstt.js` offline speech-to-text (ffmpeg, then local Whisper or the wake helper's on-device recogniser)
 - `local.js` commands answered without the model (open an app, volume, pause, scroll, time, send)
 - `browsers.js` Safari, Chrome, Brave and Edge: tabs, pages, opening links in the browser you are in
 - `helpers/wachat.swift` WhatsApp through accessibility: chat list, title, message box, send button

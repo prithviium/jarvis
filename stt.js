@@ -9,7 +9,7 @@ const PRIMER_WORDS = new Set(words(PRIMER));
 // Four or more words, all of them from the hint: that is the hint coming back (Whisper often drops a few of its words).
 const isEcho = (t) => { const w = words(t); return w.length >= 4 && w.every((x) => PRIMER_WORDS.has(x)); };
 
-// Offline engine, set by main.js (localstt.js): English only. Returns the text ('' = nothing heard), or throws when unavailable.
+// Offline engine, set by main.js (localstt.js): local Whisper (English + Hindi), else Apple's (English only). Returns the text ('' = nothing heard), or throws when unavailable.
 let local = null;
 let engine = ''; // which engine heard the last recording: cloud or offline
 const setLocal = (fn) => { local = fn; };
@@ -75,4 +75,4 @@ function clean({ segments = [], text = '' }) {
   return t;
 }
 
-module.exports = { transcribe, clean, setLocal, lastEngine: () => engine };
+module.exports = { PRIMER, transcribe, clean, setLocal, lastEngine: () => engine };

@@ -120,6 +120,8 @@ const realHelper = (name) => (args) => ensure(name).then((bin) => new Promise((r
 const realWachat = realHelper('wachat');
 const realDiscord = realHelper('discord');
 
+// Draws Jarvis's arrow at a screen rectangle ({x, y, w, h}, global points). Set by main.js; a no-op in tests and without a window.
+let pointer = () => {};
 module.exports = ({ run, osa, fn, paste = realPaste, browser, wachat = realWachat, discord = realDiscord, rewrite = realRewrite }) => {
   const br = browser || require('./browsers')({ run, osa });
   let pending = null;
@@ -472,7 +474,15 @@ function run(argv) {
 
   // Asks "Shall I send it?" (or a custom question). Only the user's own "yes" runs this, and only with the same chat open and
   // the same text in its box; it presses WhatsApp's real send button and checks the box emptied.
-  const offerSendAX = (title, draft, question) => confirm(`Send "${draft.slice(0, 80)}" to ${title}.`, async () => {
+  // The arrow flies to WhatsApp's Send button. It only appears once the box has text, so look twice. Never blocks the reply.
+  const pointAtSend = async () => {
+    for (let i = 0; i < 2; i++) {
+      const m = (await wachat(['send-frame']).catch(() => ({}))).out?.match(/^(-?[\d.]+) (-?[\d.]+) ([\d.]+) ([\d.]+)/);
+      if (m) return pointer({ x: +m[1], y: +m[2], w: +m[3], h: +m[4] });
+      await sleep(150);
+    }
+  };
+  const offerSendAX = (title, draft, question) => (pointAtSend(), confirm(`Send "${draft.slice(0, 80)}" to ${title}.`, async () => {
     await stillInWhatsApp();
     await requireAllowed();
     const st = await waState();
@@ -485,7 +495,7 @@ function run(argv) {
     log('whatsapp_send', { to: title }, gone ? 'sent' : 'pressed, box not empty');
     if (!gone) throw new Error(`I pressed send but the message is still in the box for ${title}. Ask the user to check WhatsApp.`);
     return `Sent to ${title}.`;
-  }, waPlaceAX, question || `I've typed it for ${title}. Shall I send it?`);
+  }, waPlaceAX, question || `I've typed it for ${title}. Shall I send it?`));
 
   // AX first; the old way only when the helper cannot run at all.
   const viaAX = async (ax, legacy) => { try { return await ax(); } catch (e) { if (!e.ax) throw e; console.error(`[whatsapp] accessibility helper unavailable (${e.message}); using the old way`); return legacy(); } };
@@ -732,6 +742,7 @@ end run`, label, confirmed ? 'yes' : 'no', RISKY_WORDS.join('|'));
 
   return { tools, takePending, confirm, browser: br };
 };
+module.exports.setPointer = (fn) => { pointer = fn; };
 module.exports.keyScript = keyScript;
 module.exports.pageClickScript = pageClickScript;
 module.exports.chatTitle = chatTitle;

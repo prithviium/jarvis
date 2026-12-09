@@ -7,14 +7,20 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 
+// Local Whisper (whisper.cpp + large-v3-turbo, on the GPU): English and Hindi, no rate limit. Tried first; Apple's recogniser if it is missing or fails.
+const WDIR = path.join(os.homedir(), 'Library/Application Support/JARVIS/whisper.cpp');
+const WHISPER = { cli: path.join(WDIR, 'build/bin/whisper-cli'), model: path.join(WDIR, 'models/ggml-large-v3-turbo-q5_0.bin') };
 const FFMPEG = ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'].find((p) => fs.existsSync(p)) || null;
 const b64 = (s) => Buffer.from(String(s)).toString('base64');
 const unb64 = (s) => Buffer.from(s || '', 'base64').toString('utf8');
 
 // send(line) writes one command line to the helper. Feed every line the helper prints to onLine().
-function localStt({ send, ffmpeg = FFMPEG, locale = () => process.env.JARVIS_STT_LOCALE || 'en-IN', timeoutMs = 20000 }) {
+function localStt({ send, ffmpeg = FFMPEG, whisper = WHISPER, locale = () => process.env.JARVIS_STT_LOCALE || 'en-IN', timeoutMs = 20000 }) {
   const waiting = new Map();
   const toWav = (src, dst) => new Promise((resolve, reject) => execFile(ffmpeg, ['-y', '-loglevel', 'error', '-i', src, '-ac', '1', '-ar', '16000', dst], { timeout: 10000 }, (e, _o, err) => (e ? reject(new Error(`Could not convert the recording: ${String(err || e.message).split('\n')[0]}`)) : resolve())));
+  const hasWhisper = () => !!whisper && fs.existsSync(whisper.cli) && fs.existsSync(whisper.model);
+  // -ac 768: a 15 s audio window instead of 30 s, enough for a spoken command and much faster.
+  const viaWhisper = (wav) => new Promise((resolve, reject) => execFile(whisper.cli, ['-m', whisper.model, '-l', 'auto', '-ac', '768', '-nt', '-np', '--prompt', require('./stt').PRIMER, '-f', wav], { timeout: timeoutMs }, (e, out) => (e ? reject(e) : resolve(String(out).trim()))));
   return {
     available: () => !!ffmpeg,
     // "stt:<id>:<base64>" or "stt-error:<id>:<base64>". Returns true when the line was one of these.
@@ -33,6 +39,9 @@ function localStt({ send, ffmpeg = FFMPEG, locale = () => process.env.JARVIS_STT
       try {
         fs.writeFileSync(src, buf, { mode: 0o600 });
         await toWav(src, wav);
+        if (hasWhisper()) {
+          try { return await viaWhisper(wav); } catch (e) { console.error(`[stt] local whisper failed, using Apple's: ${String(e.message).split('\n')[0]}`); }
+        }
         const done = new Promise((resolve, reject) => {
           const timer = setTimeout(() => { waiting.delete(id); reject(new Error('The offline recogniser did not answer.')); }, timeoutMs);
           waiting.set(id, { resolve, reject, timer });
