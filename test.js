@@ -415,7 +415,6 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
     assert.strictEqual(A.speakNow({ ...call, leaks: false }, {}), true, 'headphones: nothing leaks into the call, so speak');
     assert.strictEqual(A.speakNow(call, { JARVIS_CALL_SPEAK: '1' }), true);
     assert.strictEqual(A.speakNow(A.classify(own), {}), true);
-    const frames = [];
     const song = 'output=speakers\nleaks=yes\ninput=local.jarvis.wake\nplaying=com.spotify.client';
     const phones = 'output=headphones\nleaks=no\ninput=local.jarvis.wake\nplaying=com.spotify.client';
     const silent = 'output=speakers\nleaks=yes\ninput=local.jarvis.wake\nplaying=';
