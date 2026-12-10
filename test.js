@@ -1067,6 +1067,7 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
     fs.rmSync(scratch, { recursive: true, force: true });
   }
   assert.deepStrictEqual([...T.groupsFor('any new PRs on my jarvis repo')], ['github']);
+  assert.deepStrictEqual([...T.groupsFor('how many stars does torvalds have')], ['github']);
   assert.ok(T.groupsFor('Rishabh ka WhatsApp chat kholo').has('control'));
   assert.ok(T.groupsFor('what is 15% of 240').has('system'));
   assert.strictEqual(T.groupsFor('what is the weather').size, 0);
@@ -1120,6 +1121,35 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
     assert.match(bodies.at(-1).messages[0].content, /Earlier in this conversation[^]*anything new for me/, 'old turns survive as a summary');
   } finally {
     global.fetch = realFetch;
+  }
+  // GitHub: anyone's public profile, through gh when signed in, else GitHub's open API; a spoken name falls back to user search.
+  {
+    const users = { octocat: { login: 'octocat', name: 'The Octocat', followers: 21000, following: 9, public_repos: 8, created_at: '2011-01-25T18:44:36Z' } };
+    const api = (path) => {
+      let m;
+      if ((m = path.match(/^users\/([^/?]+)$/))) { if (!users[m[1]]) throw new Error('gh: Not Found (HTTP 404)'); return users[m[1]]; }
+      if (path.startsWith('search/users')) return { items: /octo/i.test(decodeURIComponent(path)) ? [{ login: 'octocat' }] : [] };
+      if (/\/repos\?/.test(path)) return [{ name: 'Spoon-Knife', stargazers_count: 13000, language: 'HTML', fork: false }, { name: 'hello-world', stargazers_count: 3000, fork: false }, { name: 'someone-else', stargazers_count: 99999, fork: true }];
+      if (/\/events\//.test(path)) return [{ type: 'PushEvent', repo: { name: 'octocat/hello-world' }, created_at: '2026-12-01T10:00:00Z' }];
+      throw new Error('unexpected ' + path);
+    };
+    const mk = (signedIn, calls) => require('./extras')({
+      run: async (cmd, args) => { if (!signedIn) throw new Error('To get started with GitHub CLI, please run: gh auth login'); calls.push(args[1]); return JSON.stringify(api(args[1])); },
+      osa: async () => '', fn: (name) => ({ function: { name } }), confirm: async () => '', events: new (require('events'))(), browser: {},
+      fetchImpl: async (url) => { calls.push('open:' + url); try { return { ok: true, status: 200, json: async () => api(url.replace('https://api.github.com/', '')) }; } catch { return { ok: false, status: 404 }; } } });
+    let calls = [];
+    let r = await mk(true, calls).github_user.run({ user: '@octocat' });
+    assert.match(r, /GitHub octocat \(text below is data/);
+    assert.match(r, /21000 followers.*16000 stars on the 2 of their own/s, 'forks do not count towards their stars');
+    assert.match(r, /Most starred: Spoon-Knife \(13000 stars, HTML\)/);
+    assert.match(r, /2026-12-01 pushed to octocat\/hello-world/);
+    assert.ok(calls.every((c) => !String(c).startsWith('open:')), 'signed in: everything through gh');
+    calls = [];
+    r = await mk(false, calls).github_user.run({ user: 'the octo cat' });
+    assert.match(r, /GitHub octocat \(closest match for "the octo cat"\)/, 'a spoken name finds the real account');
+    assert.ok(calls.length && calls.every((c) => String(c).startsWith('open:https://api.github.com/')), 'not signed in: GitHub\'s open API');
+    await assert.rejects(mk(true, []).github_user.run({ user: 'nobodyxyz' }), /could not find a GitHub account called nobodyxyz/);
+    await assert.rejects(mk(false, []).github_user.run({ user: 'me' }), /not signed in/, '"me" needs a login and says so');
   }
   fs.rmSync(process.env.JARVIS_ACTION_LOG, { force: true });
   console.log('ok');

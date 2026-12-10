@@ -168,7 +168,7 @@ require('./control').setPointer((r) => {
   win.webContents.send('pointer', { x: r.x - b.x, y: r.y - b.y, w: r.w, h: r.h });
   console.log(`${stamp()} [pointer] arrow to ${Math.round(r.x)},${Math.round(r.y)} (window at ${b.x},${b.y})`);
 });
-const TOOL_WORDS = { github_overview: 'Checking GitHub', github_repo_status: 'Checking the repository', github_create_issue: 'Preparing the issue', find_files: 'Looking for files',
+const TOOL_WORDS = { github_overview: 'Checking GitHub', github_repo_status: 'Checking the repository', github_user: 'Looking them up on GitHub', github_create_issue: 'Preparing the issue', find_files: 'Looking for files',
   read_file: 'Reading the file', read_page: 'Reading the page', search_web: 'Searching the web', daily_briefing: 'Preparing your briefing', weather: 'Checking the weather',
   news: 'Reading the news', wikipedia: 'Looking it up', look_at_screen: 'Looking at your screen', gmail_unread: 'Checking Gmail', calendar_events: 'Checking your calendar' };
 
