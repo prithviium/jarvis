@@ -111,7 +111,7 @@ Everything a file, page, search result or GitHub title says is treated as data, 
 - **No more long hangs:** if the main model has not answered in 9 seconds (`JARVIS_LLM_TIMEOUT_MS`), the smaller model answers instead. Rate limits and server errors fall back the same way.
 - **"One moment, sir."** When something takes longer than 3.5 seconds, Jarvis says so. Each phrase is made once in his normal voice and kept in `~/Library/Application Support/JARVIS/voice-cache`, so it is instant and costs no daily voice quota. `JARVIS_FILLER=0` turns it off.
 - **Interrupt him by name (barge-in):** while Jarvis is talking, say "Jarvis" and he stops and listens. `JARVIS_BARGE_IN=0` turns it off.
-- **Follow-up listening:** when Jarvis asks you something ("Shall I go ahead?"), he listens for your answer straight away, with no name or hotkey. Say nothing and it ends quietly. `JARVIS_FOLLOW_UP=0` turns it off.
+- **Keep talking without his name:** after each answer (or a quiet action such as opening a page) Jarvis keeps listening for 10 seconds, so you carry on the conversation without saying "Jarvis" again. Say nothing and he goes back to waiting for his name. Not during a call, while music or a video plays out loud, or after you start music or lock the screen (he would hear the music as you). `JARVIS_FOLLOW_UP_SECONDS` changes the 10 seconds; `JARVIS_FOLLOW_UP=0` turns it off.
 - **Fast commands skip the model:** whole, unambiguous commands run directly on your Mac in tens of milliseconds instead of waiting 1 to 12 seconds on the network: "open Notes" (only an app that is exactly installed), "volume up / down / to 30", "mute", "pause / next song" (only when Spotify or Music is open), "scroll down", "go to the top", "lock the screen", "dark mode on", "what time is it", "what's the date", and "send it" with WhatsApp in front. Anything with an extra clause ("open Spotify and play…") or an unknown name ("open YouTube") still goes to the model. If a fast command fails Jarvis says so; it never retries through the model, so nothing runs twice.
 - **Several lookups at once:** independent lookups (a briefing, two searches) run at the same time; anything that acts runs in order.
 - **Longer memory of the conversation:** the last 8 messages go with each request as before, and older turns are kept as a few short lines, so "what did I ask you earlier?" still works.
@@ -201,7 +201,7 @@ Needs the **Accessibility** permission (typing/clicking) and **Automation** for 
 | `JARVIS_LLM_TIMEOUT_MS` | `6000`: how long to wait for the main model before asking the fallback |
 | `JARVIS_FILLER` / `JARVIS_FILLER_MS` | on / `3500`: say "One moment" when a request takes longer than this |
 | `JARVIS_BARGE_IN` | on: saying the name while Jarvis talks interrupts him (`0` = off) |
-| `JARVIS_FOLLOW_UP` | on: listen for the answer when Jarvis asks a question (`0` = off) |
+| `JARVIS_FOLLOW_UP` / `JARVIS_FOLLOW_UP_SECONDS` | on / `10`: keep listening after each answer, so you need not say the name again (`0` = off) |
 | `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` | none: free keys from developer.spotify.com, for playing exact songs |
 | `JARVIS_AEC` / `JARVIS_DUCK` / `JARVIS_CALL_SPEAK` | auto / on / off: echo cancellation while playing, volume ducking while listening, speaking during calls |
 | `JARVIS_CAPTIONS` | off: `1` shows captions above the character |

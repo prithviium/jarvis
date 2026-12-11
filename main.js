@@ -168,6 +168,14 @@ require('./control').setPointer((r) => {
   win.webContents.send('pointer', { x: r.x - b.x, y: r.y - b.y, w: r.w, h: r.h });
   console.log(`${stamp()} [pointer] arrow to ${Math.round(r.x)},${Math.round(r.y)} (window at ${b.x},${b.y})`);
 });
+// A conversation: after each answer (or a quiet action) Jarvis keeps listening, so you carry on without saying his name again.
+// Say nothing for JARVIS_FOLLOW_UP_SECONDS (default 10) and he goes back to waiting for his name. JARVIS_FOLLOW_UP=0 turns it off.
+// Not during a call (the microphone is the call's), not while music or a video plays out loud (it would be heard as you, and lowered
+// for 10 s), and not after something that starts playing, locks the screen or joins a voice call: the sound state is only polled
+// every 3 s, so it may not know yet.
+const NO_FOLLOW_UP = new Set(['play_music', 'media_control', 'youtube_play', 'youtube_play_nth', 'lock_screen', 'discord_voice']);
+const followUpMs = (used = []) => (process.env.JARVIS_FOLLOW_UP === '0' || quiet() || (audio.state.media && audio.state.leaks) || used.some((t) => NO_FOLLOW_UP.has(t.name))
+  ? 0 : Math.round((Number(process.env.JARVIS_FOLLOW_UP_SECONDS) || 10) * 1000));
 const TOOL_WORDS = { github_overview: 'Checking GitHub', github_repo_status: 'Checking the repository', github_user: 'Looking them up on GitHub', github_pr: 'Checking the pull request', github_ci_failure: 'Reading the CI log', github_create_issue: 'Preparing the issue', find_files: 'Looking for files',
   read_file: 'Reading the file', read_page: 'Reading the page', search_web: 'Searching the web', daily_briefing: 'Preparing your briefing', weather: 'Checking the weather',
   news: 'Reading the news', wikipedia: 'Looking it up', look_at_screen: 'Looking at your screen', gmail_unread: 'Checking Gmail', calendar_events: 'Checking your calendar' };
@@ -198,15 +206,14 @@ async function handleAudio(buf) {
     if (mine !== turn) return;
     await filling; // let "One moment, sir." finish rather than cutting it mid-word
     if (mine !== turn) return;
-    if (!jarvis) return send({ state: 'idle' }); // an action that needs no words
+    if (!jarvis) return send({ state: 'idle', followUp: followUpMs(tools) }); // an action that needs no words: still listen for the next one
     caption({ reply: jarvis });
     if (quiet()) { notify(jarvis); send({ state: 'idle' }); return; } // a call is using the microphone: do not talk into it
     send({ state: 'speaking', bargeIn: bargeIn() && !new RegExp(`\\b${assistantName()}\\b`, 'i').test(jarvis) });
     spokeAt = Date.now();
     await speech.speak(jarvis, { onStart: (engine) => { heardAt = Date.now(); voice = engine; } });
     if (mine !== turn) return; // cut off by the user: they are already talking
-    // Jarvis asked something ("Shall I go ahead?"): listen for the answer straight away, no name or hotkey needed. JARVIS_FOLLOW_UP=0 turns it off.
-    send({ state: 'idle', followUp: process.env.JARVIS_FOLLOW_UP !== '0' && !audio.state.call && /\?\s*$/.test(jarvis) });
+    send({ state: 'idle', followUp: followUpMs(tools) });
   } catch (e) {
     failed = String((e && e.message) || e).replace(/\s+/g, ' ').slice(0, 160); // the reason, for `npm run timing` (no words you said)
     clearTimeout(fillerTimer);

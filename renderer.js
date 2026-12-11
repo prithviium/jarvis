@@ -31,13 +31,13 @@ const mic = async () => {
 };
 
 // Watches the microphone level and calls done('stop' | 'none') when you have finished talking / said nothing. Returns a cleanup function.
-function watchSilence(stream, done) {
+function watchSilence(stream, done, noSpeechMs) {
   const ctx = new AudioContext();
   const analyser = ctx.createAnalyser();
   analyser.fftSize = 1024;
   ctx.createMediaStreamSource(stream).connect(analyser);
   const samples = new Float32Array(analyser.fftSize);
-  const vad = makeVad(quietMs ? { quietMs } : undefined);
+  const vad = makeVad({ ...(quietMs ? { quietMs } : {}), ...(noSpeechMs ? { noSpeechMs } : {}) });
   const t0 = performance.now();
   const timer = setInterval(() => {
     analyser.getFloatTimeDomainData(samples);
@@ -48,7 +48,8 @@ function watchSilence(stream, done) {
   return () => { clearInterval(timer); ctx.close(); };
 }
 
-async function toggle(mode = 'ask') {
+// waitMs: how long to wait for you to start talking (a follow-up waits longer than vad.js's default).
+async function toggle(mode = 'ask', waitMs) {
   if (rec) return rec.stop();
   if (starting) return; // a second press during the permission wait would orphan a recording and leave the mic on
   starting = true;
@@ -70,7 +71,7 @@ async function toggle(mode = 'ask') {
   const startedAt = performance.now();
   let endedBy = 'hotkey';
   const stopWatching = mode === 'ask'
-    ? watchSilence(stream, (why) => { cancelled = why === 'none'; endedBy = why === 'none' ? 'no speech heard' : 'you went quiet'; rec?.stop(); })
+    ? watchSilence(stream, (why) => { cancelled = why === 'none'; endedBy = why === 'none' ? 'no speech heard' : 'you went quiet'; rec?.stop(); }, waitMs)
     : () => {};
   rec.onstop = async () => {
     stopWatching();
@@ -95,8 +96,8 @@ window.jarvis.onWake(() => {
 });
 window.jarvis.onState(({ state: s, followUp }) => {
   show(s);
-  // Jarvis just asked a question: listen for the answer without needing the name. Saying nothing ends it quietly.
-  if (followUp) setTimeout(() => { if (state === 'idle' && !rec && !starting) { window.jarvis.log('listening for the answer to my question'); toggle('ask'); } }, 250);
+  // Jarvis just answered: keep listening for the next thing without needing the name. Saying nothing ends it quietly.
+  if (followUp) setTimeout(() => { if (state === 'idle' && !rec && !starting) { window.jarvis.log(`listening for a follow-up (${followUp / 1000} s)`); toggle('ask', followUp); } }, 250);
 });
 
 // ---- Captions (off unless JARVIS_CAPTIONS=1): a small bubble above the character with what was heard, done and said. ----

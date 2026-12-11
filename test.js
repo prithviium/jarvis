@@ -892,6 +892,9 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
   const { makeVad } = require('./vad');
   const run = (levelAt, seconds) => { const vad = makeVad(); for (let t = 0; t <= seconds * 1000; t += 50) { const v = vad(levelAt(t), t); if (v) return [v, t]; } return [null, seconds * 1000]; };
   assert.deepStrictEqual(run(() => 0.004, 20)[0], 'none');
+  // A follow-up after an answer waits 10 s for you to start (renderer.js passes noSpeechMs), and a late start still counts.
+  { const vad = makeVad({ noSpeechMs: 10000 }); let v = null, t = 0; for (; t <= 20000 && !v; t += 50) v = vad(0.004, t); assert.ok(v === 'none' && t > 10000 && t <= 10100, `gives up after 10 s (was ${t})`); }
+  { const vad = makeVad({ noSpeechMs: 10000 }); let v = null; for (let t = 0; t <= 20000 && !v; t += 50) v = vad(t >= 9000 && t < 10500 ? 0.12 : 0.004, t); assert.strictEqual(v, 'stop', 'talking at 9 s is heard'); }
   const talkThenQuiet = (t) => (t >= 800 && t < 3000 ? 0.12 : 0.004);
   const [why, at] = run(talkThenQuiet, 20);
   assert.strictEqual(why, 'stop');
@@ -1222,6 +1225,16 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
     assert.match(await t.github_user.run({ user: 'me', open: true }), /GitHub octocat, opened in the browser/);
     assert.deepStrictEqual(opened, ['https://github.com/octocat']);
     assert.match(await runTool('open_url', { url: 'https://github.com/me' }), /someone else's account.*github_user/);
+    // Your own repositories count the private ones: "how many private repos do I have" once got 0 from the public list.
+    const asked = [];
+    const own = [{ name: 'site', private: false, fork: false, stargazers_count: 2 }, { name: 'payday', private: true, fork: false, stargazers_count: 0 },
+      { name: 'notes', private: true, fork: false, stargazers_count: 0 }, { name: 'forked-lib', private: false, fork: true, stargazers_count: 50 }];
+    const me = require('./extras')({ run: async (cmd, args) => { asked.push(args[1]); return JSON.stringify(args[1] === 'user' ? { login: 'octocat', followers: 1, following: 0, public_repos: 1, total_private_repos: null, created_at: '2011' } : args[1].startsWith('user/repos') ? own : []); },
+      osa: async () => '', fn: (name) => ({ function: { name } }), confirm: async () => '', events: new (require('events'))(), browser: {} });
+    r = await me.github_user.run({ user: 'me' });
+    assert.match(r, /Repositories you own: 4 \(2 public, 2 private; one is a fork\), 2 stars in all/, 'forks are counted but their stars are not');
+    assert.match(r, /Private: payday, notes\nPublic: site, forked-lib/);
+    assert.ok(asked.some((p) => p.startsWith('user/repos?') && /affiliation=owner/.test(p)) && !asked.some((p) => /^users\/octocat\/repos/.test(p)), 'your own list, through your login');
   }
   // Everyday GitHub: a PR's status, why CI failed, opening pages, and changes that wait for the user's yes. Fake gh: nothing real is touched.
   {
