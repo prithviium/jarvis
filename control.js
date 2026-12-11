@@ -137,10 +137,15 @@ module.exports = ({ run, osa, fn, paste = realPaste, browser, wachat = realWacha
 
   // The model can never confirm for the user: the action is parked here and only the user's next "yes" (handled in brain.js) runs it.
   // `where` names the place it was asked about (front app, or Chrome tab). If that changed before the "yes", nothing runs.
-  const confirm = async (description, run, where, question = `${description} Shall I go ahead?`) => {
+  // `same`: offers with the same key replace each other (a WhatsApp draft retyped in one request is still the one send).
+  const confirm = async (description, run, where, question = `${description} Shall I go ahead?`, same = description) => {
+    // One slot: a second, different action would replace the first, and one "yes" would run only the last. The slot is emptied
+    // at the start of every request, so anything here was asked about in this same request.
+    if (pending && pending.same !== same) throw new Error('Another action is already waiting for the user\'s yes. Ask about that one only; do this one after it.');
     const asked = await where();
     pending = {
       at: Date.now(),
+      same,
       run: async () => {
         if ((await where()) !== asked) throw new Error('You moved to a different place since I asked, so I did not do it.');
         return run();
@@ -384,7 +389,7 @@ function run(argv) {
     await sysevents('key code 36');
     log('whatsapp_send', { to: who || 'open chat' }, 'Return pressed');
     return 'Sent.';
-  }, waPlace, `I've typed it${who ? ` for ${who}` : ''}. Shall I send it?`);
+  }, waPlace, `I've typed it${who ? ` for ${who}` : ''}. Shall I send it?`, 'whatsapp-send');
 
   // ---- WhatsApp through its accessibility tree (exact names, read-back checks, the real send button). The OCR and keyboard code above
   // is the fallback when the helper cannot run (no Accessibility permission). ----
@@ -495,7 +500,7 @@ function run(argv) {
     log('whatsapp_send', { to: title }, gone ? 'sent' : 'pressed, box not empty');
     if (!gone) throw new Error(`I pressed send but the message is still in the box for ${title}. Ask the user to check WhatsApp.`);
     return `Sent to ${title}.`;
-  }, waPlaceAX, question || `I've typed it for ${title}. Shall I send it?`));
+  }, waPlaceAX, question || `I've typed it for ${title}. Shall I send it?`, 'whatsapp-send'));
 
   // AX first; the old way only when the helper cannot run at all.
   const viaAX = async (ax, legacy) => { try { return await ax(); } catch (e) { if (!e.ax) throw e; console.error(`[whatsapp] accessibility helper unavailable (${e.message}); using the old way`); return legacy(); } };

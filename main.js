@@ -168,7 +168,7 @@ require('./control').setPointer((r) => {
   win.webContents.send('pointer', { x: r.x - b.x, y: r.y - b.y, w: r.w, h: r.h });
   console.log(`${stamp()} [pointer] arrow to ${Math.round(r.x)},${Math.round(r.y)} (window at ${b.x},${b.y})`);
 });
-const TOOL_WORDS = { github_overview: 'Checking GitHub', github_repo_status: 'Checking the repository', github_user: 'Looking them up on GitHub', github_create_issue: 'Preparing the issue', find_files: 'Looking for files',
+const TOOL_WORDS = { github_overview: 'Checking GitHub', github_repo_status: 'Checking the repository', github_user: 'Looking them up on GitHub', github_pr: 'Checking the pull request', github_ci_failure: 'Reading the CI log', github_create_issue: 'Preparing the issue', find_files: 'Looking for files',
   read_file: 'Reading the file', read_page: 'Reading the page', search_web: 'Searching the web', daily_briefing: 'Preparing your briefing', weather: 'Checking the weather',
   news: 'Reading the news', wikipedia: 'Looking it up', look_at_screen: 'Looking at your screen', gmail_unread: 'Checking Gmail', calendar_events: 'Checking your calendar' };
 
@@ -180,7 +180,6 @@ async function handleAudio(buf) {
   let you = '', t1 = 0, t2 = 0, spokeAt = 0, heardAt = 0, voice = '', jarvis = '', failed = '';
   const stats = {}, tools = [];
   try {
-    if (!process.env.GROQ_API_KEY) throw new Error('GROQ_API_KEY missing. Copy .env.example to .env and add your key.');
     if (buf.byteLength < 2000) return send({ state: 'idle' }); // too short to be speech
     send({ state: 'thinking' });
     you = (await transcribe(Buffer.from(buf))).trim();
@@ -252,7 +251,6 @@ function watchClaude() {
 // Dictation: speech to text, pasted into the app in front. The brain and its tools are not involved.
 async function handleDictation(buf) {
   try {
-    if (!process.env.GROQ_API_KEY) throw new Error('GROQ_API_KEY missing. Copy .env.example to .env and add your key.');
     if (buf.byteLength < 2000) return send({ state: 'idle' });
     send({ state: 'thinking' });
     const text = cleanDictation(await transcribe(Buffer.from(buf)));
@@ -263,7 +261,20 @@ async function handleDictation(buf) {
   }
 }
 
+// The free local backup model: Ollama in Jarvis's own folder, started here when nothing else serves it, stopped on quit.
+// 8192 tokens of context: Ollama's default 4096 cut Jarvis's ~4300-token prompt in half and the model lost its instructions.
+const OLLAMA = path.join(os.homedir(), 'Library/Application Support/JARVIS/ollama/ollama');
+let ollama = null;
+async function startOllama() {
+  if (process.env.JARVIS_BRAIN === 'cloud' || process.env.JARVIS_LOCAL_URL || !fs.existsSync(OLLAMA)) return;
+  if (await fetch('http://127.0.0.1:11434/api/version', { signal: AbortSignal.timeout(800) }).then(() => true, () => false)) return; // already running
+  ollama = spawn(OLLAMA, ['serve'], { env: { ...process.env, OLLAMA_CONTEXT_LENGTH: '8192' }, stdio: 'ignore' });
+  ollama.on('error', (e) => console.error(`[ollama] ${e.message}`));
+  console.log(`${stamp()} [ollama] started the local backup model server`);
+}
+
 if (gotLock) app.whenReady().then(async () => {
+  startOllama().catch((e) => console.error(`[ollama] ${e.message}`));
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media'));
   if (process.platform === 'darwin') await systemPreferences.askForMediaAccess('microphone');
 
@@ -319,7 +330,7 @@ if (gotLock) app.whenReady().then(async () => {
 app.on('will-quit', () => {
   console.log(`${stamp()} [app] quitting`); // the menu line above, or a signal / closed window when it is missing
   audio.stop(); ducker.restore().catch(() => {});
-  globalShortcut.unregisterAll(); speech.stop(); speech.shutdown(); helper?.kill();
+  globalShortcut.unregisterAll(); speech.stop(); speech.shutdown(); helper?.kill(); ollama?.kill();
   try { fs.writeSync(wakeCmd, 'quit\n'); } catch { /* not running */ }
   wakeEvents?.destroy();
   if (wakeDir) fs.rmSync(wakeDir, { recursive: true, force: true });

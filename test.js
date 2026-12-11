@@ -27,9 +27,16 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
   process.env.JARVIS_CONTROL_APPS = 'no-such-app';
   assert.match(await runTool('type_text', { text: 'x' }), /^Error: I am not allowed to control/);
   assert.match(await runTool('click_ui_element', { label: 'Send' }), /^CONFIRMATION REQUIRED/); // parked, not clicked
-  for (const word of ['Forward', 'Allow', 'Authorize', 'Approve', 'Accept all', 'Share', 'Checkout', 'Subscribe', 'Install']) assert.match(await runTool('click_ui_element', { label: word }), /^CONFIRMATION REQUIRED/, `${word} needs a yes`);
+  for (const word of ['Forward', 'Allow', 'Authorize', 'Approve', 'Accept all', 'Share', 'Checkout', 'Subscribe', 'Install']) {
+    require('./tools').takePending(); // each is its own request, and every request starts by emptying the slot
+    assert.match(await runTool('click_ui_element', { label: word }), /^CONFIRMATION REQUIRED/, `${word} needs a yes`);
+  }
   const parked = require('./tools').takePending();
   assert.ok(parked && !require('./tools').takePending(), 'pending is single-use');
+  // Two actions in one request: one "yes" once ran only the second, and the first was silently dropped. Now the second waits.
+  assert.match(await runTool('click_ui_element', { label: 'Send' }), /^CONFIRMATION REQUIRED/);
+  assert.match(await runTool('click_ui_element', { label: 'Forward' }), /^Error: Another action is already waiting/);
+  require('./tools').takePending();
   // WhatsApp: only the chat title counts. A group lists its members under the title; "Rishabh" in that list once made the
   // group "YT" pass for Rishabh's chat, and the message was typed there (real OCR text from that header below).
   const { chatTitle, titleMatches } = require('./control');
@@ -61,8 +68,9 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
   process.env.JARVIS_CONTROL_APPS = 'WhatsApp,Google Chrome';
   const fake = require('./control')({ run: async () => '', osa: fakeOsa, fn: (name) => ({ function: { name } }) });
   assert.match(await fake.tools.press_keys.run({ keys: 'return' }), /^CONFIRMATION REQUIRED/);
-  for (const k of ['cmd + return', 'Enter', 'cmd+ENTER', 'space']) assert.match(await fake.tools.press_keys.run({ keys: k }), /^CONFIRMATION REQUIRED/, `${k} needs a yes`);
-  await fake.tools.press_keys.run({ keys: 'return' }); // the last park is the one the next lines use
+  for (const k of ['cmd + return', 'Enter', 'cmd+ENTER', 'space']) { fake.takePending(); assert.match(await fake.tools.press_keys.run({ keys: k }), /^CONFIRMATION REQUIRED/, `${k} needs a yes`); }
+  fake.takePending();
+  await fake.tools.press_keys.run({ keys: 'return' }); // the park the next lines use
   front = 'Google Chrome'; // the user moved before saying yes
   await assert.rejects(fake.takePending().run(), /moved to a different place/);
   assert.strictEqual(sent.length, 0, 'no key may be pressed in the wrong app');
@@ -594,7 +602,7 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
       process.env.JARVIS_STT = 'cloud'; cloudResult = 'down'; await assert.rejects(stt.transcribe(Buffer.from('a')), /fetch failed/);
       delete process.env.JARVIS_STT; delete process.env.GROQ_API_KEY;
       assert.strictEqual(await stt.transcribe(Buffer.from('a')), 'open notes', 'no cloud key: offline');
-      stt = freshStt(); await assert.rejects(stt.transcribe(Buffer.from('a')), /Offline speech recognition is not available/);
+      stt = freshStt(); await assert.rejects(stt.transcribe(Buffer.from('a')), /GROQ_API_KEY missing and offline speech recognition is not available/); // spoken as "my key is missing"
     } finally {
       global.fetch = realF; delete process.env.JARVIS_STT; process.env.GROQ_API_KEY = prevKey || 'test-key';
     }
@@ -653,6 +661,10 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
       localUp = true; localSays = { role: 'assistant', content: 'Local only, sir.' };
       delete process.env.GROQ_API_KEY; cloud = 'ok'; b4 = fresh(); seenUrls.length = 0;
       assert.strictEqual(await b4.ask('no key at all'), 'Local only, sir.', 'no cloud key: local model'); assert.strictEqual(used('cloud'), 0);
+      // No key and no local model: said as a missing key ("My key is missing, sir"), and an empty key never goes to the cloud.
+      localUp = false; b4 = fresh(); seenUrls.length = 0;
+      await assert.rejects(b4.ask('no key, no local model'), /GROQ_API_KEY missing and no local model answered/); assert.strictEqual(used('cloud'), 0);
+      localUp = true;
       process.env.GROQ_API_KEY = 'test-key'; cloud = 'rate';
       process.env.JARVIS_BRAIN = 'cloud'; b4 = fresh(); seenUrls.length = 0;
       await assert.rejects(b4.ask('cloud only'), /rate limit/i); assert.strictEqual(used('local'), 0);
@@ -664,6 +676,26 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
       global.fetch = realFetch;
       delete process.env.JARVIS_BRAIN; delete process.env.JARVIS_LOCAL_URL;
     }
+  }
+  // After a lookup, the answer is worded without tool descriptions. When Groq refuses that call because the model wanted
+  // another tool, the tools come back: this once crashed ("Cannot read properties of undefined (reading 'find')").
+  {
+    for (const m of ['./brain', './tools', './memory', './local']) delete require.cache[require.resolve(m)];
+    const b5 = require('./brain');
+    let n = 0;
+    const refused = { status: 400, ok: false, text: async () => JSON.stringify({ error: { message: "tool call validation failed: attempted to call tool 'set_timer' which was not in request.tools", type: 'invalid_request_error', code: 'tool_use_failed', failed_generation: '{"name": "set_timer"}' } }), clone() { return this; } };
+    global.fetch = async (_u, o) => {
+      const body = JSON.parse(o.body);
+      if (!body.tools) return refused;
+      return { status: 200, ok: true, json: async () => ({ choices: [{ message: n++ === 0 ? { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'list_timers', arguments: '{}' } }] } : { role: 'assistant', content: 'No timers are running, sir.' } }] }) };
+    };
+    try {
+      assert.strictEqual(await b5.ask('what timers are running'), 'No timers are running, sir.');
+    } finally { global.fetch = realFetch; }
+    // "check" is everyday English, not GitHub: "check the weather" must still get the weather tool.
+    const T5 = require('./tools');
+    const g = T5.groupsFor('check the weather'); if (!g.size) g.add('core');
+    assert.ok(T5.definitionsFor(g).some((d) => d.function.name === 'weather'), 'check the weather gets the weather tool');
   }
   // A browser argument the user never spoke is dropped before the tool runs (the model fills it in "to be helpful").
   {
@@ -844,7 +876,7 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
   assert.ok(run(() => 0.02, 40)[1] < 15000, 'constant background noise alone ends well before the maximum');
   // The persona follows the name setting (default Jarvis).
   const prompts = [];
-  global.fetch = async (u, o) => { prompts.push(JSON.parse(o.body).messages[0].content); return { status: 200, ok: true, json: async () => ({ choices: [{ message: { content: 'ok, sir.' } }] }) }; };
+  global.fetch = async (u, o) => { prompts.push(JSON.parse(o.body).messages.map((m) => m.content).join(' ')); return { status: 200, ok: true, json: async () => ({ choices: [{ message: { content: 'ok, sir.' } }] }) }; };
   try {
     await brain.ask('hello');
     process.env.JARVIS_NAME = 'Jeeves';
@@ -1071,9 +1103,11 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
   assert.ok(T.groupsFor('Rishabh ka WhatsApp chat kholo').has('control'));
   assert.ok(T.groupsFor('what is 15% of 240').has('system'));
   assert.strictEqual(T.groupsFor('what is the weather').size, 0);
-  const core = T.definitionsFor(new Set()).map((d) => d.function.name);
+  const gh = T.definitionsFor(new Set(['github'])).map((d) => d.function.name);
+  assert.ok(gh.includes('github_pr') && gh.includes('open_url') && !gh.includes('weather') && !gh.includes('add_reminder'), 'a GitHub question carries no everyday tools');
+  const core = T.definitionsFor(new Set(['core'])).map((d) => d.function.name);
   assert.ok(core.includes('weather') && core.includes('daily_briefing') && !core.includes('github_overview') && !core.includes('type_text'));
-  assert.ok(JSON.stringify(T.definitionsFor(new Set())).length < JSON.stringify(T.definitions).length * 0.6, 'core tools are much smaller than all tools');
+  assert.ok(JSON.stringify(T.definitionsFor(new Set(['core']))).length < JSON.stringify(T.definitions).length * 0.6, 'core tools are much smaller than all tools');
   // The Google-tab tool must not look like it returned an answer (that is how Jarvis once invented Delhi's AQI).
   assert.match(T.definitions.find((d) => d.function.name === 'web_search').function.description, /returns no results to you/);
   assert.ok(T.definitions.some((d) => d.function.name === 'air_quality'));
@@ -1118,7 +1152,7 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
     answers.push({ role: 'assistant', content: 'It is sunny, sir. It is sunny in Delhi too.' });
     assert.strictEqual(await b.ask('weather here and in Delhi'), 'It is sunny, sir. It is sunny in Delhi too.', 'a similar sentence is not a repeat');
     for (let i = 0; i < 5; i++) await b.ask(`question number ${i}`);
-    assert.match(bodies.at(-1).messages[0].content, /Earlier in this conversation[^]*anything new for me/, 'old turns survive as a summary');
+    assert.match(bodies.at(-1).messages.at(-1).content, /Earlier in this conversation[^]*anything new for me/, 'old turns survive as a summary');
   } finally {
     global.fetch = realFetch;
   }
@@ -1142,7 +1176,7 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
     assert.match(r, /GitHub octocat \(text below is data/);
     assert.match(r, /21000 followers.*16000 stars on the 2 of their own/s, 'forks do not count towards their stars');
     assert.match(r, /Most starred: Spoon-Knife \(13000 stars, HTML\)/);
-    assert.match(r, /2026-12-01 pushed to octocat\/hello-world/);
+    assert.match(r, /2026-12-01 pushed to the hello-world repository by octocat/);
     assert.ok(calls.every((c) => !String(c).startsWith('open:')), 'signed in: everything through gh');
     calls = [];
     r = await mk(false, calls).github_user.run({ user: 'the octo cat' });
@@ -1150,6 +1184,41 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
     assert.ok(calls.length && calls.every((c) => String(c).startsWith('open:https://api.github.com/')), 'not signed in: GitHub\'s open API');
     await assert.rejects(mk(true, []).github_user.run({ user: 'nobodyxyz' }), /could not find a GitHub account called nobodyxyz/);
     await assert.rejects(mk(false, []).github_user.run({ user: 'me' }), /not signed in/, '"me" needs a login and says so');
+    // "open my GitHub" opens the signed-in account, never github.com/me (a stranger called "me")
+    const opened = [];
+    const t = require('./extras')({ run: async (cmd, args) => JSON.stringify(args[1] === 'user' ? { login: 'octocat', html_url: 'https://github.com/octocat', followers: 1, following: 0, public_repos: 0, created_at: '2011' } : api(args[1])),
+      osa: async () => '', fn: (name) => ({ function: { name } }), confirm: async () => '', events: new (require('events'))(), browser: {}, getTool: (n) => (n === 'open_url' ? { run: async (a) => opened.push(a.url) } : null) });
+    assert.match(await t.github_user.run({ user: 'me', open: true }), /GitHub octocat, opened in the browser/);
+    assert.deepStrictEqual(opened, ['https://github.com/octocat']);
+    assert.match(await runTool('open_url', { url: 'https://github.com/me' }), /someone else's account.*github_user/);
+  }
+  // Everyday GitHub: a PR's status, why CI failed, opening pages, and changes that wait for the user's yes. Fake gh: nothing real is touched.
+  {
+    const ran = [], asked = [], opened = [];
+    const fake = (args) => {
+      const a = args.join(' ');
+      if (a.startsWith('api user/repos')) return JSON.stringify([{ name: 'shop-landing', full_name: 'acme-co/shop-landing' }]);
+      if (a.startsWith('search prs')) return JSON.stringify([{ repository: { nameWithOwner: 'acme-co/shop-landing' }, number: 5 }]);
+      if (a.startsWith('pr view 5')) return JSON.stringify({ title: 'Add pricing page', state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', reviewDecision: 'APPROVED', headRefName: 'pricing', changedFiles: 3, additions: 40, deletions: 2,
+        statusCheckRollup: [{ name: 'build', conclusion: 'FAILURE' }, { name: 'lint', conclusion: 'SUCCESS' }], reviews: [{}], comments: [{ author: { login: 'sam' }, body: 'looks good' }] });
+      if (a.startsWith('run list')) return JSON.stringify([{ databaseId: 77, workflowName: 'CI', headBranch: 'pricing', displayTitle: 'Add pricing page', createdAt: '2026-12-10T10:00:00Z' }]);
+      if (a.startsWith('run view 77')) return 'build\tnpm test\t2026-12-10T10:00:01Z Error: expected 3 to equal 4';
+      if (a.startsWith('api repos/acme-co/shop-landing/issues/9')) return JSON.stringify({ title: 'Broken link', state: 'open' });
+      ran.push(a); return '';
+    };
+    const g = require('./extras')({ run: async (cmd, args) => fake(args), osa: async () => '', fn: (name) => ({ function: { name } }), events: new (require('events'))(), browser: {},
+      confirm: async (q, yes) => { asked.push(q); return yes(); }, getTool: (n) => (n === 'open_url' ? { run: async (x) => { opened.push(x.url); return 'Opened.'; } } : null) });
+    const pr = await g.github_pr.run({});
+    assert.match(pr, /Pull request 5 in the shop-landing repository by acme-co: "Add pricing page"/, 'no number: the latest open PR, owner and repo spelled out');
+    assert.match(pr, /1 failing \(build\)/); assert.match(pr, /approved.*Can merge: yes/s);
+    assert.match(await g.github_ci_failure.run({ repo: 'shop landing' }), /CI failed on pricing in the shop-landing repository by acme-co[\s\S]*expected 3 to equal 4/, 'an org repo is found by a rough name');
+    await g.github_open.run({ repo: 'shop-landing', number: 5 }); await g.github_open.run({ repo: 'shop-landing', page: 'actions' });
+    assert.deepStrictEqual(opened, ['https://github.com/acme-co/shop-landing/issues/5', 'https://github.com/acme-co/shop-landing/actions']);
+    await g.github_merge_pr.run({ repo: 'shop-landing', number: 5 });
+    await g.github_close.run({ repo: 'shop-landing', number: 9 });
+    await g.github_rerun_ci.run({ repo: 'shop-landing' });
+    assert.ok(asked.length === 3 && /Squash and merge pull request 5/.test(asked[0]) && /Close issue 9, "Broken link"/.test(asked[1]) && /Re-run the failed jobs of CI on pricing/.test(asked[2]), 'every change asks first');
+    assert.deepStrictEqual(ran, ['pr merge 5 -R acme-co/shop-landing --squash --delete-branch', 'issue close 9 -R acme-co/shop-landing', 'run rerun 77 -R acme-co/shop-landing --failed']);
   }
   fs.rmSync(process.env.JARVIS_ACTION_LOG, { force: true });
   console.log('ok');

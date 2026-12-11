@@ -89,6 +89,7 @@ All free, no new keys. Try:
 - **Your Apple Shortcuts:** "Run Good Night", "run my focus shortcut". Anything you build in the Shortcuts app becomes a voice command (lights, Focus modes, scenes, posting, whatever your shortcuts do), and if a shortcut returns text, Jarvis says it. Ones whose name sounds like they send, pay, delete or unlock ask you first. "What shortcuts do I have?" lists them.
 - **Reminders and events with a time:** "Remind me at 6 to call Maa", "remind me tomorrow morning to pay rent", "add a meeting with Rishabh on Friday at 3 for 30 minutes". Reminders alert on your Mac and iPhone (Reminders app); events go into the first calendar you can write to, with no invitations sent. Jarvis says the day and time back so you can catch a mistake, and refuses a time that has already passed.
 - **GitHub** (uses your own `gh` login: `gh auth login` once): "Anything new on GitHub?", "Any open PRs or CI failures on my jarvis repo?", "How many stars does jarvis have?", "Open an issue in jarvis called fix the wake word" (asks you to confirm before posting).
+- **Working on GitHub:** "What's the status of my pull request?" (checks, reviews, conflicts), "Why did the build fail on payday?" (reads the failing CI log), "Open the pull requests on jarvis", "Open PR 5 in thinkitedu landing", "Comment looks good on PR 5", "Merge my pull request", "Close issue 3", "Re-run the failed build", "Mark my GitHub notifications as read". Anything that changes GitHub (comment, merge, close, re-run) asks you first. Organisation and shared repositories you can reach count too.
 - **Anyone's public GitHub:** "What has torvalds been doing on GitHub?", "How many followers does Linus Torvalds have?", "Show my GitHub profile". A spoken name finds the most-followed matching account. Works without signing in too, through GitHub's open API (60 lookups an hour; signing in with `gh auth login` raises that to 5,000); "my" GitHub and private repositories need the login.
 - **Files** (your home folder only): "Find my resume", "Summarise the PDF in Downloads called invoice", "Open my notes folder". PDFs are read with macOS's own PDFKit; Word/RTF with `textutil`. It never reads keys, `.env` files, keychains or browser data, and never opens programs.
 - **Music:** "Pause the music", "Next song", "What's playing?", "Play Coldplay" (your Music library first, else a Spotify or YouTube Music search).
@@ -136,7 +137,13 @@ Your voice is turned into text by Groq Whisper (the cloud) by default. Jarvis ca
 
 Jarvis's thinking runs on Groq's free tier, which has rate limits. If you also run a local model, Jarvis switches to it by itself whenever the cloud model is rate limited, too slow, unreachable (no internet) or failing, and does not wait out a rate limit when it has somewhere else to go. Nothing is sent anywhere when the local model answers.
 - **Any OpenAI-compatible local server works:** Ollama (default, `http://127.0.0.1:11434/v1`), llama.cpp's `llama-server`, LM Studio, `mlx_lm.server`. Set `JARVIS_LOCAL_URL` for a different address, and `JARVIS_LOCAL_MODEL` to choose a model (otherwise it picks a chat model from what the server lists, never an embedding model).
-- **Setup with Ollama** (free and open source): install it from ollama.com, run `ollama pull qwen2.5:7b` (4.7 GB; `qwen2.5:3b` is about 2 GB and faster but a weaker tool user) and keep `ollama serve` running. On a 16 GB Mac the 7B model is a good fit.
+- **Setup with Ollama** (free and open source, no Homebrew needed). Jarvis starts Ollama from its own folder when it launches (with enough context for its prompt) and stops it when it quits:
+  ```bash
+  mkdir -p ~/Library/Application\ Support/JARVIS/ollama && cd ~/Library/Application\ Support/JARVIS/ollama
+  curl -L https://github.com/ollama/ollama/releases/latest/download/ollama-darwin.tgz | tar -xz
+  ./ollama serve & sleep 2 && ./ollama pull qwen3:8b && kill %1
+  ```
+  `qwen3:8b` (5.2 GB) uses tools well on a 16 GB Mac; `qwen2.5:7b` was tried and looped or skipped tools. Ollama frees the memory after 5 idle minutes. On an M1 Pro expect about 6-8 s per answer once warm (Jarvis keeps its instructions and tools unchanged at the start of every request, so Ollama reuses what it has already read), and about 15 s for the first question after the model was idle. `qwen3:4b` was tried and was slower: it ignores the no-thinking switch. If you run Ollama yourself instead, start it with `OLLAMA_CONTEXT_LENGTH=8192`: the default 4096 cuts Jarvis's prompt in half.
 - **`JARVIS_BRAIN`:** `auto` (default) cloud first, local as backup; `cloud` never uses the local model; `local` always does, and it is also used when there is no `GROQ_API_KEY`. `JARVIS_LOCAL_TIMEOUT_MS` (90000) allows for the first request loading the model.
 - **Not covered yet:** "look at my screen" (Groq vision) still needs the internet. Replies from a small local model are plainer and its Hindi is weaker.
 
@@ -177,7 +184,7 @@ Needs the **Accessibility** permission (typing/clicking) and **Automation** for 
 
 | Variable | Default |
 |---|---|
-| `GROQ_API_KEY` | required |
+| `GROQ_API_KEY` | needed for the cloud; leave it out to run fully offline with a local model (see Ollama setup) |
 | `JARVIS_USER_NAME` | `sir` |
 | `JARVIS_TTS_VOICE` | `troy` (also `daniel`, `austin`, `autumn`, `diana`, `hannah`) |
 | `JARVIS_KOKORO_VOICE` | `bm_george` (British male; also `bm_lewis`, `bm_daniel`, `bm_fable`, `af_heart`, `af_bella`) |

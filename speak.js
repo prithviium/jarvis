@@ -25,6 +25,8 @@ const restFor = (body) => {
   return Math.min(Math.max(ms, 5000), 24 * 3600000);
 };
 let orpheusRestUntil = 0;
+// Orpheus needs the Groq key: without one, start with Kokoro instead of failing on every reply first.
+const ttsMode = () => process.env.JARVIS_TTS || (process.env.GROQ_API_KEY ? '' : 'kokoro');
 
 // Engine 1: Groq-hosted Orpheus (free tier, same key as the brain). Free tier allows ~100 requests a day, so short replies go in one request.
 async function orpheus(text) {
@@ -150,7 +152,7 @@ async function speak(text, { onStart: told } = {}) {
   // Hindi (Devanagari) replies: Orpheus and Kokoro only speak English, so use the Mac's built-in Hindi voice.
   if (/[\u0900-\u097F]/.test(clean)) { started('say'); return say(clean, process.env.JARVIS_HINDI_VOICE || 'Lekha'); }
   const parts = splitForSpeech(clean);
-  const mode = process.env.JARVIS_TTS;
+  const mode = ttsMode();
   const chain = mode === 'say' ? [] : mode === 'kokoro' ? [kokoro] : [orpheus, kokoro];
 
   let done = 0;
@@ -168,7 +170,7 @@ const fillers = () => { const who = process.env.JARVIS_USER_NAME || 'sir'; retur
 const making = new Map();
 
 function clip(text) {
-  const mode = process.env.JARVIS_TTS;
+  const mode = ttsMode();
   const voice = mode === 'say' ? `say:${process.env.JARVIS_VOICE || 'Daniel'}` : mode === 'kokoro' ? `kokoro:${process.env.JARVIS_KOKORO_VOICE || 'bm_george'}` : `orpheus:${process.env.JARVIS_TTS_VOICE || 'troy'}`;
   const file = path.join(CACHE, crypto.createHash('sha1').update(`${voice}|${text}`).digest('hex').slice(0, 16));
   for (const ext of ['.wav', '.aiff']) if (fs.existsSync(file + ext)) return Promise.resolve(file + ext);

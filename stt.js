@@ -44,7 +44,7 @@ const viaLocal = async (buf) => { const text = clean({ text: await local(buf) })
 async function transcribe(buf) {
   const mode = MODE();
   if (mode === 'local' || (mode === 'auto' && !process.env.GROQ_API_KEY)) {
-    if (!local) throw new Error('Offline speech recognition is not available.');
+    if (!local) throw new Error(process.env.GROQ_API_KEY ? 'Offline speech recognition is not available.' : 'GROQ_API_KEY missing and offline speech recognition is not available. Add a key to .env, or set up local Whisper.');
     return viaLocal(buf);
   }
   try {
