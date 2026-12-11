@@ -58,6 +58,19 @@ function monitor({ exec = run, interval = 3000 } = {}) {
 // With headphones it cannot, so Jarvis keeps talking. JARVIS_CALL_SPEAK=1 always speaks.
 const speakNow = (state, env = process.env) => env.JARVIS_CALL_SPEAK === '1' || !(state.call && state.leaks);
 
+// Why not to keep listening after an answer (see main.js), or '' to keep listening. Only a music player counts as "playing":
+// browsers and other apps keep the speakers open for a while after any sound (the Claude app showed as playing while silent),
+// and that once blocked every follow-up. Commands that start sound or leave count too, because the sound state lags by 3 s.
+const MUSIC_APPS = /^(com\.spotify\.client|com\.apple\.Music)$/i;
+const NO_FOLLOW_UP = new Set(['play_music', 'media_control', 'youtube_play', 'youtube_play_nth', 'lock_screen', 'discord_voice']);
+function followUpBlock(state, used = [], env = process.env) {
+  if (env.JARVIS_FOLLOW_UP === '0') return 'turned off';
+  if (!speakNow(state, env)) return 'a call is using the microphone';
+  if (state.leaks && state.mediaApps.some((id) => MUSIC_APPS.test(id))) return 'music is playing out loud';
+  const t = used.find((u) => NO_FOLLOW_UP.has(u.name));
+  return t ? `${t.name} just ran` : '';
+}
+
 // ---- Ducking: lower the volume while Jarvis listens to a command that something is playing over, then put it back. ----
 const duckFile = () => process.env.JARVIS_DUCK_FILE || path.join(os.homedir(), 'Library/Application Support/JARVIS/duck.json');
 const FACTOR = 0.25;
@@ -105,4 +118,4 @@ function ducker({ getVolume = () => osa('output volume of (get volume settings)'
   };
 }
 
-module.exports = { classify, monitor, speakNow, ducker };
+module.exports = { classify, monitor, speakNow, followUpBlock, ducker };

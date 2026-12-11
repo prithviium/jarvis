@@ -423,6 +423,15 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
     assert.strictEqual(A.speakNow({ ...call, leaks: false }, {}), true, 'headphones: nothing leaks into the call, so speak');
     assert.strictEqual(A.speakNow(call, { JARVIS_CALL_SPEAK: '1' }), true);
     assert.strictEqual(A.speakNow(A.classify(own), {}), true);
+    // Keep listening after an answer. Real reading from the time it never did: Brave and the Claude app "playing" while silent.
+    const idleApps = A.classify('output=speakers\nleaks=yes\ninput=\nplaying=com.apple.CoreSpeech,com.brave.Browser.helper,com.anthropic.claudefordesktop.helper');
+    assert.strictEqual(A.followUpBlock(idleApps, [{ name: 'github_user' }], {}), '', 'apps holding the speakers open do not stop a follow-up');
+    const music = A.classify('output=speakers\nleaks=yes\ninput=\nplaying=com.spotify.client');
+    assert.strictEqual(A.followUpBlock(music, [], {}), 'music is playing out loud');
+    assert.strictEqual(A.followUpBlock({ ...music, leaks: false }, [], {}), '', 'music in headphones cannot be heard as you');
+    assert.strictEqual(A.followUpBlock(A.classify(own), [{ name: 'play_music' }], {}), 'play_music just ran', 'the sound state lags: a new song counts at once');
+    assert.strictEqual(A.followUpBlock(call, [], {}), 'a call is using the microphone');
+    assert.strictEqual(A.followUpBlock(A.classify(own), [], { JARVIS_FOLLOW_UP: '0' }), 'turned off');
     const song = 'output=speakers\nleaks=yes\ninput=local.jarvis.wake\nplaying=com.spotify.client';
     const phones = 'output=headphones\nleaks=no\ninput=local.jarvis.wake\nplaying=com.spotify.client';
     const silent = 'output=speakers\nleaks=yes\ninput=local.jarvis.wake\nplaying=';

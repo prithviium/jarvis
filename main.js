@@ -169,13 +169,12 @@ require('./control').setPointer((r) => {
   console.log(`${stamp()} [pointer] arrow to ${Math.round(r.x)},${Math.round(r.y)} (window at ${b.x},${b.y})`);
 });
 // A conversation: after each answer (or a quiet action) Jarvis keeps listening, so you carry on without saying his name again.
-// Say nothing for JARVIS_FOLLOW_UP_SECONDS (default 10) and he goes back to waiting for his name. JARVIS_FOLLOW_UP=0 turns it off.
-// Not during a call (the microphone is the call's), not while music or a video plays out loud (it would be heard as you, and lowered
-// for 10 s), and not after something that starts playing, locks the screen or joins a voice call: the sound state is only polled
-// every 3 s, so it may not know yet.
-const NO_FOLLOW_UP = new Set(['play_music', 'media_control', 'youtube_play', 'youtube_play_nth', 'lock_screen', 'discord_voice']);
-const followUpMs = (used = []) => (process.env.JARVIS_FOLLOW_UP === '0' || quiet() || (audio.state.media && audio.state.leaks) || used.some((t) => NO_FOLLOW_UP.has(t.name))
-  ? 0 : Math.round((Number(process.env.JARVIS_FOLLOW_UP_SECONDS) || 10) * 1000));
+// Say nothing for JARVIS_FOLLOW_UP_SECONDS (default 10) and he goes back to waiting for his name. When not, the log says why.
+const followUpMs = (used) => {
+  const why = audioctx.followUpBlock(audio.state, used);
+  if (why) { console.log(`${stamp()} [follow-up] not listening on: ${why}`); return 0; }
+  return Math.round((Number(process.env.JARVIS_FOLLOW_UP_SECONDS) || 10) * 1000);
+};
 const TOOL_WORDS = { github_overview: 'Checking GitHub', github_repo_status: 'Checking the repository', github_user: 'Looking them up on GitHub', github_pr: 'Checking the pull request', github_ci_failure: 'Reading the CI log', github_create_issue: 'Preparing the issue', find_files: 'Looking for files',
   read_file: 'Reading the file', read_page: 'Reading the page', search_web: 'Searching the web', daily_briefing: 'Preparing your briefing', weather: 'Checking the weather',
   news: 'Reading the news', wikipedia: 'Looking it up', look_at_screen: 'Looking at your screen', gmail_unread: 'Checking Gmail', calendar_events: 'Checking your calendar' };
