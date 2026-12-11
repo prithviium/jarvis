@@ -515,6 +515,7 @@ const control = require('./control')({ run, osa, fn, browser });
 for (const t of Object.values(control.tools)) t.group = 'control';
 Object.assign(tools, control.tools, require('./memory').tools(fn), require('./extras')({ run, osa, fn, confirm: control.confirm, events, browser, getTool: (name) => tools[name] }));
 Object.assign(tools, require('./youtube')({ fn, browser }));
+Object.assign(tools, require('./notes')({ run, fn }));
 
 // Air quality. With a free WAQI token (https://aqicn.org/data-platform/token/, JARVIS_WAQI_TOKEN in .env) it reads real
 // monitoring stations, which is what people quote for Delhi. Without one it uses Open-Meteo's free satellite/model estimate,
@@ -611,8 +612,9 @@ const GROUPS = {
   // The everyday tools (no group of their own): sent when no other group matched, or loaded with use_tools. Memory words bring
   // them too: in the middle of a GitHub conversation, "remember that…" otherwise asked for a tool that was not sent (one wasted call).
   core: /\b(remember|forget|forgot|keep in mind|yaad|bhool|bhul)\b|know about me|याद|भूल/i,
-  control: /rewrite|rephrase|polite|grammar|spelling|translate|shorten|formal|selected|selection|imessage|\bsms\b|discord|\bmute me\b|deafen|\bvoice (call|channel)\b|whats ?app|chat|message|\btype\b|\bwrite\b|\btext\b|press|click|\btabs?\b|chrome|safari|brave|browser|\bkeys?\b|send|reply|button|scroll|bhej|likh|dabao|khol/i,
+  control: /rewrite|rephrase|polite|grammar|spelling|translate|shorten|formal|selected|selection|imessage|\bsms\b|discord|\bmute me\b|deafen|\bvoice (call|channel)\b|whats ?app|chat|message|\btype\b|\bwrite\b|\btext\b|press|click|\btabs?\b|chrome|safari|brave|browser|\bkeys?\b|send|reply|button|scroll|bhej|likh|dabao|khol|\bphone\b|\bnumber\b|\bmobile\b|contacts?\b|e-?mail (address|id)/i, // contact words: contact_info lives here
   github: /git ?hub|\brepos?\b|repositor|pull request|\bprs?\b|\bissues?\b|commit|\bci\b|\bbuild\b|workflow|pipeline|notification|\bstars?\b|starred|followers?|\bmerge|re-?run/i, // never "check": "check the weather" would get only GitHub tools
+  notes: /\bnotes?\b|notepad/i, // never "shopping list" alone: that may be a Reminders list
   files: /\bfiles?\b|folder|document|\bpdf\b|resume|\bcv\b|\bdocs?\b|download|desktop|finder|spreadsheet|notes? file|\.(txt|md|pdf|docx?)\b/i,
   media: /music|song|\bplay|pause|resume|\bskip|next track|previous|\btrack|spotify|playing|album|artist|playlist|gaana|gana|youtube|channel|\bvideos?\b|\bwatch|shorts|\b(first|second|third|fourth|fifth)\b/i,
   web: /\bpage\b|article|website|\bsite\b|\blink\b|summar|search|look up|google|price|cost|latest|internet|online|review|how (do|to|can)|\bvs\b|compare/i,

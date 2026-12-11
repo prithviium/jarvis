@@ -1085,6 +1085,48 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
     assert.deepStrictEqual(sent, [["I'll be late", '+91 98765 43210']], 'the phone number is used before the email');
     assert.match(await runWith(c, 'imessage_send_to', { name: 'Ma', text: 'hi' }), /Several contacts match "Ma": Maa, Mansi/);
     assert.match(await runWith(c, 'imessage_send_to', { name: 'Prithviraj', text: 'hi' }), /no contact called Prithviraj with a phone number or email/);
+    // Contacts lookup: numbers and emails apart, the same name rules as messages.
+    assert.strictEqual(await runWith(c, 'contact_info', { name: 'Maa' }), 'Maa: phone +91 98765 43210 email maa@example.com');
+    assert.strictEqual(await runWith(c, 'contact_info', { name: 'Mansi' }), 'Mansi: email mansi@example.com');
+    assert.match(await runWith(c, 'contact_info', { name: 'Prithviraj' }), /in Contacts but has no phone number or email/);
+    assert.match(await runWith(c, 'contact_info', { name: 'Ma' }), /Several contacts match "Ma"/);
+    assert.ok(c.tools.contact_info.readOnly, 'a lookup changes nothing');
+  }
+  // Apple Notes: titles matched like contact names, newest first; locked and deleted notes left alone; adding escapes the text.
+  {
+    const book = [
+      { id: 'n1', name: 'Shopping list', at: 1000, locked: false, text: 'Shopping list\nbread' },
+      { id: 'n2', name: 'Trip ideas', at: 3000, locked: false, text: 'Trip ideas\ntrain to Goa' },
+      { id: 'n3', name: 'Bank', at: 2000, locked: true, text: 'secret' },
+      { id: 'n4', name: 'Shopping list', at: 500, locked: false, text: 'Shopping list\nold one' },
+    ];
+    const calls = [];
+    const nRun = async (cmd, [, , , , mode, a, b]) => {
+      calls.push([mode, a, b]);
+      if (mode === 'list') return JSON.stringify(book.map(({ text, ...n }) => n)); // the real script leaves out Recently Deleted
+      if (mode === 'search') return JSON.stringify(book.filter((n) => n.text.includes(a)).map((n) => n.id));
+      if (mode === 'read') return book.find((n) => n.id === a).text;
+      if (mode === 'append') return book.find((n) => n.id === a).name;
+      return a;
+    };
+    const N = require('./notes')({ run: nRun, fn: (name) => ({ function: { name } }) });
+    const r = (name, args) => N[name].run(args).catch((e) => `Error: ${e.message}`);
+    assert.match(await r('read_note', {}), /^Your most recent notes: Trip ideas; Bank; Shopping list; Shopping list\.$/);
+    assert.match(await r('read_note', { name: 'shopping list' }), /Note "Shopping list"[\s\S]*bread/, 'of two notes with one title, the newest');
+    assert.match(await r('read_note', { name: 'trip' }), /train to Goa/, 'a spoken word that starts the title is enough');
+    assert.match(await r('read_note', { name: 'Goa' }), /train to Goa/, 'no such title: the one note that mentions it');
+    assert.match(await r('read_note', { name: 'bank' }), /is locked, so I can't read it/);
+    assert.ok(!calls.some(([m, a]) => m === 'read' && a === 'n3'), 'a locked note is never opened');
+    assert.match(await r('read_note', { name: 'recipes' }), /I found no note called "recipes"/);
+    assert.strictEqual(await r('add_to_note', { name: 'shopping list', text: 'milk & eggs\n<b>jam</b>' }), 'Added to your "Shopping list" note.');
+    assert.deepStrictEqual(calls.at(-1), ['append', 'n1', '<div>milk &amp; eggs</div><div>&lt;b&gt;jam&lt;/b&gt;</div>'], 'one line per item, as text, never as HTML');
+    assert.strictEqual(await r('add_to_note', { name: 'Packing', text: 'charger' }), 'There was no "Packing" note, so I started one.');
+    assert.deepStrictEqual(calls.at(-1), ['create', 'Packing', '<div><h1>Packing</h1></div><div>charger</div>']);
+    assert.match(await r('add_to_note', { name: 'Bank', text: 'x' }), /locked, so I can't add to it/);
+    assert.match(await r('add_to_note', { name: 'Trip ideas', text: '  ' }), /What should I add\?/);
+    const T6 = require('./tools');
+    assert.ok(T6.groupsFor('read my shopping list note').has('notes') && T6.groupsFor("what's Rahul's number").has('control'));
+    assert.ok(!T6.groupsFor('add milk to my shopping list').has('notes'), 'a Reminders shopping list does not bring Notes');
   }
   // Meeting heads-up: each event once, a few minutes before it starts.
   {

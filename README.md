@@ -44,7 +44,7 @@ The first time Kokoro starts it downloads its ~90 MB model (about a minute, once
 The first time you use each feature macOS asks for permission; click Allow.
 - **Microphone** for Electron.
 - **Screen Recording** for Electron, so JARVIS can see your screen. Without it screenshots show only your wallpaper.
-- **Automation** (Calendar, Reminders, Mail) so JARVIS can read them.
+- **Automation** (Calendar, Reminders, Mail, Contacts, Notes) so JARVIS can read them. macOS asks once for each, the first time it is needed.
 If you clicked Don't Allow, fix it in System Settings > Privacy & Security.
 
 ## Hands-free: say "Jarvis"
@@ -83,6 +83,8 @@ Speech recognition (Whisper) is good but spells unusual names by sound: "Claude"
 All free, no new keys. Try:
 - **Rewrite the text you selected:** select text in any app and say "make this more polite", "fix the grammar", "translate this to Hindi" or "shorten this". Jarvis reads it with Cmd+C (your clipboard is put back), rewrites it, reads the result back and replaces the selection only after your yes, and only in the same app. Password fields are skipped.
 - **iMessage and SMS:** "Send an iMessage to Maa saying I'll be late", "text Rishabh on Messages: on my way". The number or email comes from Contacts, Jarvis asks "Send … to Maa on Messages?" first, and it falls back to SMS through your iPhone when iMessage cannot reach them. A plain "message" or "send" still means WhatsApp.
+- **Contacts:** "What's Rahul's number?", "Maa's email?" Read from your Mac's Contacts app; nothing is changed.
+- **Apple Notes:** "Read my shopping list note", "what notes do I have?", "add milk and eggs to my shopping list note", "make a note called trip ideas: book the train". Adding goes to the end of the note with that title, or starts a new note when there is none; Jarvis says which. Locked notes are never opened. A note that is read travels to Groq like everything else you ask about.
 - **Meeting heads-up:** five minutes before a timed event in your own calendars, Jarvis says "Your standup starts in 5 minutes, sir" (as a notification instead while you are on a call). It opens Calendar hidden if it is not running. `JARVIS_MEETING_NOTICE_MIN` changes the lead time; `0` turns it off.
 - **Fix a calendar mistake:** "delete the meeting I just added" or "delete the previous one" (the one added before it), or name it. Jarvis reads it back with its day, time and length and deletes it only after your yes.
 - **Claude Code is done:** with the hooks below, Jarvis says "Claude has finished the task in <project>, sir" when a Claude Code task that ran 20 seconds or more ends, and "Claude needs your permission" when it is waiting on you. Add to `~/.claude/settings.json`, under `hooks`, the same entry for `UserPromptSubmit`, `Stop` and `Notification`: `{"hooks":[{"type":"command","command":"node /path/to/jarvis/scripts/claude-done.js","async":true}]}`. `JARVIS_CLAUDE_MIN_SEC` changes the 20 seconds.

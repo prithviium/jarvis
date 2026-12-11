@@ -640,6 +640,23 @@ function run(argv) {
         }, async () => `messages|${person.name}`, `Send “${body.slice(0, 120)}” to ${person.name} on Messages?`);
       }),
     },
+    contact_info: {
+      readOnly: true,
+      def: fn('contact_info', 'Look up a person in the Mac\'s Contacts: their phone numbers and email addresses. For "what\'s Rahul\'s number", "Maa\'s email".',
+        { name: { type: 'string' } }, ['name']),
+      run: async ({ name }) => {
+        const who = await resolveName(String(name || '').trim());
+        if (!who) throw new Error('Whose contact details?');
+        const people = await contactsNamed(who);
+        const pick = pickChat(people, who);
+        if (pick.ambiguous) throw new Error(`Several contacts match "${who}": ${pick.ambiguous.slice(0, 5).join(', ')}. Ask the user which one.`);
+        if (!pick.row) throw new Error(`I found no contact called ${who}. Ask the user to check the name.`);
+        const { name: n, handles } = people.find((p) => p.name === pick.row.name);
+        const phones = handles.filter((h) => !h.includes('@')), emails = handles.filter((h) => h.includes('@'));
+        if (!handles.length) return `${n} is in Contacts but has no phone number or email.`;
+        return [`${n}:`, phones.length && `phone ${phones.join(', ')}`, emails.length && `email ${emails.join(', ')}`].filter(Boolean).join(' ');
+      },
+    },
     type_text: {
       def: fn('type_text', 'Type a single line of text into the focused field of the front app (it must be an allowed app). Never presses Return.', { text: { type: 'string' } }, ['text']),
       run: logged('type_text', async ({ text }) => {

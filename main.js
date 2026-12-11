@@ -177,7 +177,8 @@ const followUpMs = (used) => {
 };
 const TOOL_WORDS = { github_overview: 'Checking GitHub', github_repo_status: 'Checking the repository', github_user: 'Looking them up on GitHub', github_pr: 'Checking the pull request', github_ci_failure: 'Reading the CI log', github_create_issue: 'Preparing the issue', find_files: 'Looking for files',
   read_file: 'Reading the file', read_page: 'Reading the page', search_web: 'Searching the web', daily_briefing: 'Preparing your briefing', weather: 'Checking the weather',
-  news: 'Reading the news', wikipedia: 'Looking it up', look_at_screen: 'Looking at your screen', gmail_unread: 'Checking Gmail', calendar_events: 'Checking your calendar' };
+  news: 'Reading the news', wikipedia: 'Looking it up', look_at_screen: 'Looking at your screen', gmail_unread: 'Checking Gmail', calendar_events: 'Checking your calendar',
+  contact_info: 'Checking your contacts', read_note: 'Reading your notes' };
 
 async function handleAudio(buf) {
   const mine = turn;
