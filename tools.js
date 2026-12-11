@@ -516,6 +516,7 @@ for (const t of Object.values(control.tools)) t.group = 'control';
 Object.assign(tools, control.tools, require('./memory').tools(fn), require('./extras')({ run, osa, fn, confirm: control.confirm, events, browser, getTool: (name) => tools[name] }));
 Object.assign(tools, require('./youtube')({ fn, browser }));
 Object.assign(tools, require('./notes')({ run, fn }));
+Object.assign(tools, require('./mac')({ run, osa, fn, confirm: control.confirm }));
 
 // Air quality. With a free WAQI token (https://aqicn.org/data-platform/token/, JARVIS_WAQI_TOKEN in .env) it reads real
 // monitoring stations, which is what people quote for Delhi. Without one it uses Open-Meteo's free satellite/model estimate,
@@ -618,7 +619,7 @@ const GROUPS = {
   files: /\bfiles?\b|folder|document|\bpdf\b|resume|\bcv\b|\bdocs?\b|download|desktop|finder|spreadsheet|notes? file|\.(txt|md|pdf|docx?)\b/i,
   media: /music|song|\bplay|pause|resume|\bskip|next track|previous|\btrack|spotify|playing|album|artist|playlist|gaana|gana|youtube|channel|\bvideos?\b|\bwatch|shorts|\b(first|second|third|fourth|fifth)\b/i,
   web: /\bpage\b|article|website|\bsite\b|\blink\b|summar|search|look up|google|price|cost|latest|internet|online|review|how (do|to|can)|\bvs\b|compare/i,
-  system: /battery|charge|disk|storage|space|uptime|dark mode|light mode|timer|alarm|remind me in|minutes?\b|seconds?\b|calculat|percent|\bplus\b|\bminus\b|\btimes\b|divided|\d\s*[-+*/x%^]\s*\d|\d\s*%|how much is|square root|memory|ram\b/i,
+  system: /\bquit\b|\bclose\b|screen ?shot|screen ?grab|wi-?fi|\bbright|\bdim\b|dimmer|darker|restart|reboot|shut ?down|\bsleep\b|\bwindows?\b|left half|right half|(on|to) the (left|right|top|bottom)\b|\bcorner\b|\bcent(er|re) (it|this|the)\b|side by side|maximi[sz]e|full ?screen|\bsnap\b|arrange|battery|charge|disk|storage|space|uptime|dark mode|light mode|timer|alarm|remind me in|minutes?\b|seconds?\b|calculat|percent|\bplus\b|\bminus\b|\btimes\b|divided|\d\s*[-+*/x%^]\s*\d|\d\s*%|how much is|square root|memory|ram\b/i,
 };
 const groupsFor = (text) => new Set(Object.keys(GROUPS).filter((g) => GROUPS[g].test(text)));
 const ALWAYS = new Set(['open_app', 'open_url']); // cheap and needed by almost any kind of request

@@ -82,6 +82,8 @@ async function route(raw, ctx = {}) {
   // The Mac itself.
   if (/^(?:lock(?:\s+(?:the\s+)?(?:screen|mac|computer))?|turn\s+(?:the\s+)?(?:screen|display)\s+off)$/.test(t)) return { tool: 'lock_screen', args: {} };
   if ((m = t.match(/^(?:turn|switch)\s+(on|off)\s+dark\s+mode$|^dark\s+mode\s+(on|off)$|^(?:turn|switch)\s+dark\s+mode\s+(on|off)$/))) return { tool: 'set_dark_mode', args: { on: (m[1] || m[2] || m[3]) === 'on' } };
+  // Wi-Fi here, so "turn Wi-Fi back on" works while Wi-Fi is off and the online model cannot be reached.
+  if ((m = t.match(/^(?:turn|switch)\s+(on|off)\s+(?:the\s+)?wi-?\s?fi$|^(?:turn|switch)\s+(?:the\s+)?wi-?\s?fi\s+(?:back\s+)?(on|off)$|^wi-?\s?fi\s+(on|off)$/))) return { tool: 'set_wifi', args: { on: (m[1] || m[2] || m[3]) === 'on' } };
   if (/^(?:switch\s+to\s+|turn\s+on\s+)?light\s+mode$/.test(t)) return { tool: 'set_dark_mode', args: { on: false } };
   if (/^(?:switch\s+to\s+)?dark\s+mode$/.test(t)) return { tool: 'set_dark_mode', args: { on: true } };
 

@@ -1092,6 +1092,85 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
     assert.match(await runWith(c, 'contact_info', { name: 'Ma' }), /Several contacts match "Ma"/);
     assert.ok(c.tools.contact_info.readOnly, 'a lookup changes nothing');
   }
+  {
+    const { route } = require('./local');
+    for (const [said, on] of [['Turn Wi-Fi back on', true], ['turn off the wifi', false], ['Jarvis, wifi on please', true], ['switch the wi fi off', false]]) assert.deepStrictEqual(await route(said, {}), { tool: 'set_wifi', args: { on } }, said);
+    assert.strictEqual(await route('turn wifi off and lock the screen', {}), null, 'an extra clause goes to the model');
+  }
+  // Mac controls, against a pretend Mac: quitting, screenshots, Wi-Fi, brightness steps, power (asks first) and window halves.
+  {
+    const M = require('./mac');
+    const area = { x: 0, y: 33, w: 1512, h: 884 };
+    assert.deepStrictEqual(M.placement('left', area), [0, 33, 756, 884]);
+    assert.deepStrictEqual(M.placement('bottom-right', area), [756, 475, 756, 442]);
+    assert.throws(() => M.placement('diagonal', area), /left, right/);
+    assert.strictEqual(M.matchApp('chrome', ['Google Chrome', 'WhatsApp']), 'Google Chrome');
+    assert.strictEqual(M.matchApp('whats app', ['Google Chrome', 'WhatsApp']), 'WhatsApp');
+    assert.strictEqual(M.matchApp('Spotify', ['Google Chrome']), null);
+    assert.strictEqual(M.matchApp('Notion', ['Notes', 'Claude'], false), null, 'no sound-alikes when asked for a sure match');
+
+    let apps = ['Finder', 'Electron', 'Google Chrome', 'Spotify', 'WhatsApp'], level = 0.375, wifi = 'on', dropNext = false;
+    const runs = [], scripts = [];
+    const mOsa = async (script, ...a) => {
+      scripts.push([script, ...a]);
+      if (script.includes('background only is false')) return apps.join(', ');
+      if (script.includes('to quit')) { apps = apps.filter((x) => x !== a[0]); return ''; }
+      if (script.includes('key code 144')) { if (dropNext) dropNext = false; else level += 1 / 16; } // a press macOS sometimes drops
+      if (script.includes('key code 145')) level -= 1 / 16;
+      if (script.includes('frontmost is true') && script.includes('position of window')) return '100, 50, 800, 600';
+      if (script.includes('frontmost is true')) return 'Google Chrome';
+      return '';
+    };
+    const mRun = async (cmd, args) => {
+      runs.push([cmd, ...args]);
+      if (cmd === '/usr/libexec/corebrightnessdiag') return `<key>DisplayServicesBrightness</key>\n<real>${level}</real>`;
+      if (cmd === 'networksetup' && args[0] === '-listallhardwareports') return 'Hardware Port: Wi-Fi\nDevice: en0\nEthernet Address: x';
+      if (cmd === 'networksetup') { wifi = args[2]; return ''; }
+      if (cmd === 'osascript') return JSON.stringify({ fh: 982, x: 0, y: 65, w: 1512, h: 884 });
+      if (cmd === 'defaults') throw new Error('no key');
+      return '';
+    };
+    const c = require('./control')({ run: async () => '', osa: async () => '', fn: (name) => ({ function: { name } }) });
+    const T = M({ run: mRun, osa: mOsa, fn: (name) => ({ function: { name } }), confirm: c.confirm, now: () => new Date(2026, 11, 12, 9, 5, 7) });
+    const r = (name, args) => T[name].run(args).catch((e) => `Error: ${e.message}`);
+
+    assert.strictEqual(await r('quit_app', { name: 'spotify' }), 'Closed Spotify.');
+    assert.strictEqual(await r('quit_app', { name: 'Spotify' }), 'Spotify is not open.');
+    assert.strictEqual(await r('quit_app', { name: 'finder' }), "I don't quit Finder.");
+    apps.push('Notes');
+    assert.match(await r('quit_app', { name: 'Notion' }), /CONFIRMATION REQUIRED[\s\S]*Notion is not open\. Did you mean Notes\? Shall I quit it\?/, 'a sound-alike is asked about, never quit straight away');
+    assert.ok(apps.includes('Notes'));
+    c.takePending();
+    apps = apps.filter((x) => x !== 'Notes');
+    const all = await r('quit_app', { name: 'all', keep: ['chrome'] });
+    assert.match(all, /CONFIRMATION REQUIRED[\s\S]*Shall I quit WhatsApp\?/, 'quitting everything asks first, and never Finder or Jarvis');
+    assert.ok(apps.includes('WhatsApp'), 'nothing quits before the yes');
+    assert.strictEqual(await c.takePending().run(), 'Quitting 1 app.');
+    assert.deepStrictEqual(apps, ['Finder', 'Electron', 'Google Chrome']);
+
+    assert.match(await r('take_screenshot', {}), /^Screenshot (saved to Desktop|taken)|No screenshot taken/);
+    assert.ok(runs.at(-1)[1].endsWith(`Desktop${path.sep}Screenshot 2026-12-12 at 09.05.07.png`), 'named the way macOS names them, in the Desktop');
+    await r('take_screenshot', { what: 'window', copy: true });
+    assert.deepStrictEqual(runs.at(-1), ['screencapture', '-R100,50,800,600', '-c'], 'the front window only, to the clipboard');
+
+    assert.match(await r('set_wifi', { on: false }), /Wi-Fi off\. I will hear you offline/);
+    assert.strictEqual(wifi, 'off');
+    assert.strictEqual(await r('set_brightness', { level: 75 }), 'Brightness 75%.', '0.375 to 0.75 is six key steps');
+    assert.strictEqual(scripts.filter(([s]) => s.includes('key code 144')).length, 6);
+    assert.strictEqual(await r('set_brightness', { change: 'down' }), 'Brightness 63%.');
+    dropNext = true;
+    assert.strictEqual(await r('set_brightness', { change: 'up' }), 'Brightness 75%.', 'a dropped key press is pressed again');
+    assert.match(await r('set_brightness', {}), /Brighter, dimmer, or what level/);
+
+    assert.match(await r('power', { action: 'restart' }), /CONFIRMATION REQUIRED[\s\S]*Shall I restart the Mac now\?/);
+    assert.ok(!scripts.some(([s]) => /to restart$/.test(s)), 'no restart before the yes');
+    assert.strictEqual(await c.takePending().run(), 'Restarting.');
+    assert.ok(scripts.some(([s]) => /System Events" to restart$/.test(s)));
+
+    assert.strictEqual(await r('arrange_window', { app: 'chrome', position: 'left' }), 'Google Chrome is on the left.');
+    assert.deepStrictEqual(scripts.at(-1).slice(1), ['Google Chrome', '0', '33', '756', '884'], 'below the menu bar, above the Dock');
+    assert.strictEqual(await r('arrange_window', { position: 'full' }), 'Google Chrome fills the screen.', 'no app: the one in front');
+  }
   // Apple Notes: titles matched like contact names, newest first; locked and deleted notes left alone; adding escapes the text.
   {
     const book = [

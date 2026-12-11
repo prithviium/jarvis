@@ -19,7 +19,7 @@ const earlier = [];
 const QUIET = new Set(['github_open', 'whatsapp_open_chat', 'switch_tab', 'open_app', 'open_url', 'web_search', 'set_volume', 'set_mute', 'lock_screen', 'set_clipboard', 'media_control', 'open_file', 'set_dark_mode', 'youtube_channel', 'youtube_search', 'youtube_play', 'youtube_play_nth', 'discord_voice', 'use_tools']);
 // Reminders and events are said back ("Reminder added: Call Maa, alerting Thursday at 6:00 pm."), so a wrong day or time is caught at once.
 // Done in code: the model sometimes answers SILENT after them anyway.
-const SAY_BACK = new Set(['add_reminder', 'add_calendar_event', 'add_to_note']);
+const SAY_BACK = new Set(['add_reminder', 'add_calendar_event', 'add_to_note', 'quit_app', 'take_screenshot', 'set_wifi', 'set_brightness', 'power', 'arrange_window']);
 // The question a parked action asks, word for word ("Send "Hi" to Prithviraj?" may itself hold quotes).
 const askedQuestion = (result) => (String(result).match(/exactly: "([\s\S]+)" and wait for their answer\.?$/) || [])[1] || '';
 // Words that mean the request goes on after this step ("…and add a meeting"), so the model must take the next step.
@@ -308,7 +308,7 @@ async function ask(userText, { onTool, stats = {} } = {}) {
     onTool?.(name, args);
     const result = await runTool(name, args);
     if (/^Error/.test(result)) failed.add(key);
-    else if (SAY_BACK.has(name)) confirmations.push(result);
+    else if (SAY_BACK.has(name) && !askedQuestion(result)) confirmations.push(result); // a question is asked, not said back as done
     return result;
   };
 
