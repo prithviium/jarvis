@@ -8,7 +8,7 @@ const { ensure, ensureApp } = require('./helpers');
 const { transcribe, setLocal, lastEngine } = require('./stt');
 const measure = require('./measure');
 const offline = require('./localstt')({ send: (line) => wakeSend(line) });
-const { ask, cancel } = require('./brain');
+const { ask, cancel, warmLocal } = require('./brain');
 const { events, browser, runTool, startMeetingNotices } = require('./tools');
 const speech = require('./speak');
 const audioctx = require('./audioctx');
@@ -269,18 +269,21 @@ async function handleDictation(buf) {
 
 // The free local backup model: Ollama in Jarvis's own folder, started here when nothing else serves it, stopped on quit.
 // 8192 tokens of context: Ollama's default 4096 cut Jarvis's ~4300-token prompt in half and the model lost its instructions.
+// The model stays in memory while Jarvis runs (about 5 GB; Ollama's default unloads it after 5 idle minutes, and loading it again
+// took 26 s): this server is Jarvis's own and stops with it. OLLAMA_KEEP_ALIVE in .env (e.g. 10m) overrides it.
 const OLLAMA = path.join(os.homedir(), 'Library/Application Support/JARVIS/ollama/ollama');
 let ollama = null;
 async function startOllama() {
   if (process.env.JARVIS_BRAIN === 'cloud' || process.env.JARVIS_LOCAL_URL || !fs.existsSync(OLLAMA)) return;
   if (await fetch('http://127.0.0.1:11434/api/version', { signal: AbortSignal.timeout(800) }).then(() => true, () => false)) return; // already running
-  ollama = spawn(OLLAMA, ['serve'], { env: { ...process.env, OLLAMA_CONTEXT_LENGTH: '8192' }, stdio: 'ignore' });
+  ollama = spawn(OLLAMA, ['serve'], { env: { ...process.env, OLLAMA_CONTEXT_LENGTH: '8192', OLLAMA_KEEP_ALIVE: process.env.OLLAMA_KEEP_ALIVE || '-1' }, stdio: 'ignore' });
   ollama.on('error', (e) => console.error(`[ollama] ${e.message}`));
   console.log(`${stamp()} [ollama] started the local backup model server`);
 }
 
 if (gotLock) app.whenReady().then(async () => {
-  startOllama().catch((e) => console.error(`[ollama] ${e.message}`));
+  startOllama().catch((e) => console.error(`[ollama] ${e.message}`))
+    .then(() => warmLocal()).then((w) => w && console.log(`${stamp()} [ollama] ${w.model} loaded and ready in ${(w.ms / 1000).toFixed(1)} s`));
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media'));
   if (process.platform === 'darwin') await systemPreferences.askForMediaAccess('microphone');
 

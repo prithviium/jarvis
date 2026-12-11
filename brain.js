@@ -164,6 +164,27 @@ async function localModel() {
   localSeen = { at: Date.now(), model };
   return model;
 }
+// Loads the local model into memory at start-up. Otherwise the first time Groq's free limit runs out, the backup has to load
+// 5 GB from disk first (measured: 26 s for one answer, against 1-3 s once loaded and its instructions read). A just-started server is waited for, up to 30 s.
+async function warmLocal({ tries = 30, wait = 1000 } = {}) {
+  if (BRAIN() === 'cloud') return null;
+  for (let i = 0; i < tries; i++) {
+    localSeen.at = 0; // ask again: a server that was still starting must not count as "none" for 30 s
+    const model = await localModel();
+    if (model) {
+      const t0 = Date.now();
+      const res = await fetch(`${localUrl()}/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        // The real instructions and everyday tools, so Ollama has already read them (4,300 tokens): the first answer then takes
+        // about 1-3 s instead of 19 s. Requests share this start (only their tool groups differ), and Ollama reuses it.
+        body: JSON.stringify({ model, messages: [{ role: 'system', content: system('', new Set(['core'])) }, { role: 'user', content: 'Say OK.' }],
+          tools: [...definitionsFor(new Set(['core'])), USE_TOOLS], max_tokens: 1, stream: false, reasoning_effort: 'none' }),
+        signal: AbortSignal.timeout(120000) }).catch(() => null);
+      return res?.ok ? { model, ms: Date.now() - t0 } : null;
+    }
+    await sleep(wait);
+  }
+  return null;
+}
 let localCalls = 0;
 async function localChat(messages, tools) {
   const model = await localModel();
@@ -367,4 +388,4 @@ async function ask(userText, { onTool, stats = {} } = {}) {
   return spoken;
 }
 
-module.exports = { ask, cancel, pickLanguage };
+module.exports = { ask, cancel, pickLanguage, warmLocal };

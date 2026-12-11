@@ -706,6 +706,28 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
     const T5 = require('./tools');
     const g = T5.groupsFor('check the weather'); if (!g.size) g.add('core');
     assert.ok(T5.definitionsFor(g).some((d) => d.function.name === 'weather'), 'check the weather gets the weather tool');
+    // In the middle of a GitHub conversation, "remember…" brings the memory tools along (it once cost a refused call).
+    const mid = new Set([...T5.groupsFor('remember that my sister likes tea'), ...T5.groupsFor('how many private repos do I have')]);
+    assert.ok(T5.definitionsFor(mid).some((d) => d.function.name === 'remember') && mid.has('github'));
+    assert.ok(!T5.groupsFor('how many private repos do I have').has('core'), 'other requests stay small');
+    // The backup model is loaded at start-up, waiting for a server that is still starting (one load took 26 s mid-conversation).
+    {
+      for (const m of ['./brain', './tools', './memory', './local']) delete require.cache[require.resolve(m)];
+      process.env.JARVIS_LOCAL_URL = 'http://127.0.0.1:9/v1';
+      let up = 0; const sent = [];
+      global.fetch = async (url, o) => {
+        if (String(url).endsWith('/models')) { if (++up < 3) throw new TypeError('fetch failed'); return { ok: true, status: 200, json: async () => ({ data: [{ id: 'qwen3:8b' }] }) }; }
+        sent.push(JSON.parse(o.body)); return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'OK' } }] }) };
+      };
+      try {
+        const w = await require('./brain').warmLocal({ wait: 0 });
+        assert.strictEqual(w?.model, 'qwen3:8b', 'loaded once the server answered');
+        assert.strictEqual(sent.length, 1); assert.strictEqual(sent[0].max_tokens, 1, 'a one-token request: only the load costs time');
+        assert.ok(sent[0].messages[0].role === 'system' && sent[0].tools.some((t) => t.function.name === 'weather'), 'it reads the real instructions and tools, so the first answer is fast');
+        up = -1000; process.env.JARVIS_BRAIN = 'cloud';
+        assert.strictEqual(await require('./brain').warmLocal({ wait: 0 }), null, 'cloud only: nothing is loaded');
+      } finally { global.fetch = realFetch; delete process.env.JARVIS_LOCAL_URL; delete process.env.JARVIS_BRAIN; }
+    }
     // Meeting heads-ups: a closed Calendar is opened hidden and waited for, every time (it once stayed closed for 20 minutes).
     let up = false, starting = 0;
     const calls = [];

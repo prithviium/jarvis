@@ -608,7 +608,9 @@ for (const name of ['weather', 'news', 'wikipedia', 'look_at_screen', 'get_clipb
 // Tool groups the brain can leave out of a request. Core tools (no group) are always sent. A group is sent when the request
 // (or the one before it, for follow-ups such as "and the second one?") sounds like it, or when the model calls use_tools.
 const GROUPS = {
-  core: /(?!)/, // the everyday tools (no group of their own): sent when no other group matched, or loaded with use_tools
+  // The everyday tools (no group of their own): sent when no other group matched, or loaded with use_tools. Memory words bring
+  // them too: in the middle of a GitHub conversation, "remember that…" otherwise asked for a tool that was not sent (one wasted call).
+  core: /\b(remember|forget|forgot|keep in mind|yaad|bhool|bhul)\b|know about me|याद|भूल/i,
   control: /rewrite|rephrase|polite|grammar|spelling|translate|shorten|formal|selected|selection|imessage|\bsms\b|discord|\bmute me\b|deafen|\bvoice (call|channel)\b|whats ?app|chat|message|\btype\b|\bwrite\b|\btext\b|press|click|\btabs?\b|chrome|safari|brave|browser|\bkeys?\b|send|reply|button|scroll|bhej|likh|dabao|khol/i,
   github: /git ?hub|\brepos?\b|repositor|pull request|\bprs?\b|\bissues?\b|commit|\bci\b|\bbuild\b|workflow|pipeline|notification|\bstars?\b|starred|followers?|\bmerge|re-?run/i, // never "check": "check the weather" would get only GitHub tools
   files: /\bfiles?\b|folder|document|\bpdf\b|resume|\bcv\b|\bdocs?\b|download|desktop|finder|spreadsheet|notes? file|\.(txt|md|pdf|docx?)\b/i,
