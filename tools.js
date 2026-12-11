@@ -126,7 +126,7 @@ function keepReminder(name, id, make, { wait = 4000, check = reminderExists } = 
 // ---- Events Jarvis added, newest last, kept across restarts (so "delete the one I just added" still works after a restart). ----
 const addedFile = () => process.env.JARVIS_ADDED_EVENTS_FILE || path.join(os.homedir(), 'Library/Application Support/JARVIS/added-events.json');
 const loadAdded = () => { try { const a = JSON.parse(fs.readFileSync(addedFile(), 'utf8')); return Array.isArray(a) ? a : []; } catch { return []; } };
-const saveAdded = (list) => { try { fs.mkdirSync(path.dirname(addedFile()), { recursive: true, mode: 0o700 }); fs.writeFileSync(addedFile(), JSON.stringify(list.slice(-20)), { mode: 0o600 }); } catch { /* best effort */ } };
+const saveAdded = (list) => { try { fs.mkdirSync(path.dirname(addedFile()), { recursive: true, mode: 0o700 }); fs.writeFileSync(addedFile() + '.tmp', JSON.stringify(list.slice(-20)), { mode: 0o600 }); fs.renameSync(addedFile() + '.tmp', addedFile()); } catch { /* best effort */ } }; // whole or not at all
 // 1 = the last event added, 2 = the one before it ("the previous one").
 const pickAdded = (list, recent) => (recent >= 1 ? list[list.length - Math.round(recent)] : undefined);
 const durationWords = (m) => { const h = Math.floor(m / 60), r = m % 60; return [h ? `${h} hour${h === 1 ? '' : 's'}` : '', r ? `${r} minute${r === 1 ? '' : 's'}` : ''].filter(Boolean).join(' '); };
@@ -195,17 +195,24 @@ function dueNotices(events, now, lead, said, who = 'sir') {
   }
   return out;
 }
-// Checks once a minute (JARVIS_MEETING_NOTICE_MIN, default 5; 0 turns it off). Calendar is opened hidden once if it is not running,
-// because asking it about events otherwise opens it in front.
+// Calendar can close at any time (you quit it, or macOS closes it while it has no window), and asking a closed Calendar about
+// events fails ("Application isn't running", which once silenced every heads-up for 20 minutes). So on every check it is opened
+// hidden when it is not running, then asked once it is up. Opened plainly it would come to the front.
+const isUp = (app, runFn) => runFn('pgrep', ['-x', app]).then(() => true, () => false);
+async function calendarUp(runFn = run, wait = (ms) => new Promise((r) => setTimeout(r, ms))) {
+  if (await isUp('Calendar', runFn)) return true;
+  await runFn('open', ['-g', '-j', '-a', 'Calendar']);
+  for (let i = 0; i < 20; i++) { await wait(250); if (await isUp('Calendar', runFn)) { await wait(1500); return true; } } // up, then a moment to load its calendars
+  return false;
+}
+// Checks once a minute (JARVIS_MEETING_NOTICE_MIN, default 5; 0 turns it off).
 function startMeetingNotices() {
   const lead = Number(process.env.JARVIS_MEETING_NOTICE_MIN ?? 5);
   if (!(lead > 0)) return;
   const said = new Set();
-  let opened = false;
   const tick = async () => {
     try {
-      if (!opened && !(await run('pgrep', ['-x', 'Calendar']).then(() => true, () => false))) { await run('open', ['-g', '-j', '-a', 'Calendar']); opened = true; return; }
-      opened = true;
+      if (!(await calendarUp())) throw new Error('Calendar did not start');
       for (const text of dueNotices(await eventsStartingSoon(lead + 1), Date.now(), lead, said, process.env.JARVIS_USER_NAME || 'sir')) events.emit('announce', text);
     } catch (e) { console.error(`[meetings] ${e.message}`); }
   };
@@ -627,4 +634,4 @@ async function runTool(name, args) {
   }
 }
 
-module.exports = { pickAdded, durationWords, startMeetingNotices, dueNotices, keepReminder, localTime, pickShortcut, RISKY_SHORTCUT, browser, definitions, definitionsFor, groupsFor, GROUPS, isReadOnly, runTool, takePending: control.takePending, events };
+module.exports = { pickAdded, durationWords, startMeetingNotices, calendarUp, dueNotices, keepReminder, localTime, pickShortcut, RISKY_SHORTCUT, browser, definitions, definitionsFor, groupsFor, GROUPS, isReadOnly, runTool, takePending: control.takePending, events };

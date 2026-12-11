@@ -128,6 +128,9 @@ async function cloudChat(messages, tools) {
   let res = await request(MODEL, messages, tools, SLOW_MS);
   const rescued = await salvage(res, tools);
   if (rescued) return rescued;
+  // A call to a tool that was not sent is refused every time, so retrying only wastes seconds and quota: the loop in ask()
+  // loads the missing tools (or gives them back after a words-only call) and asks again.
+  if (res.status === 400 && /which was not in request\.tools/.test(await res.clone().text())) throw new Error(`LLM request failed (400): ${(await res.text()).slice(0, 200)}`);
   // Now and then the model writes a tool call Groq cannot parse (400 tool_use_failed). It is random, so one retry usually works.
   if (res.status === 400 && /tool_use_failed/.test(await res.clone().text())) res = await request(MODEL, messages, tools, SLOW_MS); // a retry once waited 14 s
   if (res.status === 400 && /tool_use_failed/.test(await res.clone().text())) res = await request(FALLBACK_MODEL, messages, tools); // still failing: the other model

@@ -8,10 +8,22 @@ const file = () => process.env.JARVIS_MEMORY_FILE || path.join(os.homedir(), 'Li
 const MAX_FACTS = 200;
 const SECRET = /password|passcode|passwd|\botp\b|\bpin\b|\bcvv\b|card number|api key|secret key|token|\b\d{12,19}\b/i;
 
-const load = () => { try { const a = JSON.parse(fs.readFileSync(file(), 'utf8')); return Array.isArray(a) ? a : []; } catch { return []; } };
+// No file yet: nothing remembered. A file that cannot be read is an error, never an empty list: the next save would overwrite it
+// and every fact in it would be gone.
+const load = () => {
+  let a;
+  try { a = JSON.parse(fs.readFileSync(file(), 'utf8')); } catch (e) {
+    if (e.code === 'ENOENT') return [];
+    throw new Error('My memory file could not be read, so I left it as it is. Ask the user to check it.');
+  }
+  if (!Array.isArray(a)) throw new Error('My memory file could not be read, so I left it as it is. Ask the user to check it.');
+  return a;
+};
+// Written whole to a temporary file, then renamed over the old one: a crash mid-write never leaves a half-written memory.
 const save = (list) => {
   fs.mkdirSync(path.dirname(file()), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(file(), JSON.stringify(list, null, 1), { mode: 0o600 });
+  fs.writeFileSync(file() + '.tmp', JSON.stringify(list, null, 1), { mode: 0o600 });
+  fs.renameSync(file() + '.tmp', file());
 };
 
 function add(text) {
@@ -37,7 +49,8 @@ const all = () => load().map((f) => f.text);
 
 // Few facts: all of them. Many: the ones sharing words with this request, plus the newest, so the prompt stays small.
 function forPrompt(userText) {
-  const facts = all();
+  let facts;
+  try { facts = all(); } catch { return []; } // an unreadable memory must not stop Jarvis answering
   if (facts.length <= 20) return facts;
   const words = new Set(String(userText).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []);
   const score = (f) => (f.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []).filter((w) => words.has(w)).length;

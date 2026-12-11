@@ -682,20 +682,40 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
   {
     for (const m of ['./brain', './tools', './memory', './local']) delete require.cache[require.resolve(m)];
     const b5 = require('./brain');
-    let n = 0;
+    let n = 0, refusals = 0;
     const refused = { status: 400, ok: false, text: async () => JSON.stringify({ error: { message: "tool call validation failed: attempted to call tool 'set_timer' which was not in request.tools", type: 'invalid_request_error', code: 'tool_use_failed', failed_generation: '{"name": "set_timer"}' } }), clone() { return this; } };
     global.fetch = async (_u, o) => {
       const body = JSON.parse(o.body);
-      if (!body.tools) return refused;
+      if (!body.tools) { refusals++; return refused; }
       return { status: 200, ok: true, json: async () => ({ choices: [{ message: n++ === 0 ? { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'list_timers', arguments: '{}' } }] } : { role: 'assistant', content: 'No timers are running, sir.' } }] }) };
     };
     try {
       assert.strictEqual(await b5.ask('what timers are running'), 'No timers are running, sir.');
+      assert.strictEqual(refusals, 1, 'a call to a tool that was not sent is not retried (it once cost three calls)');
     } finally { global.fetch = realFetch; }
     // "check" is everyday English, not GitHub: "check the weather" must still get the weather tool.
     const T5 = require('./tools');
     const g = T5.groupsFor('check the weather'); if (!g.size) g.add('core');
     assert.ok(T5.definitionsFor(g).some((d) => d.function.name === 'weather'), 'check the weather gets the weather tool');
+    // Meeting heads-ups: a closed Calendar is opened hidden and waited for, every time (it once stayed closed for 20 minutes).
+    let up = false, starting = 0;
+    const calls = [];
+    const fakeRun = async (cmd, args) => { // after `open`, Calendar shows up on the second check
+      calls.push([cmd, ...args].join(' '));
+      if (cmd === 'open') { starting = 2; return ''; }
+      if (!up && starting && --starting === 0) up = true;
+      if (!up) throw new Error('not running');
+      return '123';
+    };
+    const noWait = async () => {};
+    assert.strictEqual(await T5.calendarUp(fakeRun, noWait), true);
+    assert.ok(calls.includes('open -g -j -a Calendar'), 'opened hidden, not in front');
+    calls.length = 0; up = false; // the user quits Calendar
+    assert.strictEqual(await T5.calendarUp(fakeRun, noWait), true);
+    assert.strictEqual(calls.filter((c) => c.startsWith('open')).length, 1, 'and it is opened again');
+    calls.length = 0;
+    assert.strictEqual(await T5.calendarUp(fakeRun, noWait), true);
+    assert.ok(!calls.some((c) => c.startsWith('open')), 'a running Calendar is left alone');
   }
   // A browser argument the user never spoke is dropped before the tool runs (the model fills it in "to be helpful").
   {
@@ -833,6 +853,17 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
   assert.ok(mem.forPrompt('am I allergic to anything').includes('The user is allergic to peanuts'), 'relevant fact is included');
   assert.ok(mem.forPrompt('hello').length <= 16, 'prompt stays small');
   mem.remove('all');
+  // A damaged memory file is never overwritten: once, the next "remember" saved only the new fact and every other one was lost.
+  mem.add('The user likes tea');
+  const kept = fs.readFileSync(process.env.JARVIS_MEMORY_FILE, 'utf8');
+  fs.writeFileSync(process.env.JARVIS_MEMORY_FILE, kept.slice(0, kept.length / 2)); // half-written
+  assert.throws(() => mem.add('The user likes coffee'), /could not be read, so I left it/);
+  assert.throws(() => mem.remove('tea'), /could not be read/);
+  assert.strictEqual(fs.readFileSync(process.env.JARVIS_MEMORY_FILE, 'utf8'), kept.slice(0, kept.length / 2), 'the damaged file is left as it was');
+  assert.deepStrictEqual(mem.forPrompt('hello'), [], 'Jarvis still answers, without memories');
+  fs.writeFileSync(process.env.JARVIS_MEMORY_FILE, kept);
+  mem.remove('all');
+  assert.ok(!fs.existsSync(process.env.JARVIS_MEMORY_FILE + '.tmp'), 'saves leave no temporary file behind');
 
   // The brain only changes memory when the user's own words ask for it (a web page cannot plant one).
   const realFetch2 = global.fetch;
