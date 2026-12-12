@@ -14,7 +14,7 @@ const { paste: realPaste } = require('./dictate');
 
 const LOG = process.env.JARVIS_ACTION_LOG || path.join(os.homedir(), 'Library/Logs/jarvis-actions.log'); // tests log elsewhere
 const RISKY_WORDS = ['send', 'submit', 'buy', 'pay', 'purchase', 'order', 'delete', 'remove', 'confirm', 'transfer', 'post', 'publish', 'sign out', 'log out',
-  'forward', 'allow', 'authorize', 'approve', 'accept', 'share', 'checkout', 'subscribe', 'install'];
+  'forward', 'allow', 'authorize', 'approve', 'accept', 'share', 'checkout', 'subscribe', 'install', 'comment', 'merge', 'close issue', 'close pull request']; // not plain "close": it would ask at every dialog
 const RISKY_CLICK = new RegExp(RISKY_WORDS.join('|'), 'i');
 const KEYCODES = { return: 36, enter: 76, tab: 48, space: 49, delete: 51, escape: 53, left: 123, right: 124, down: 125, up: 126, pagedown: 121, pageup: 116, home: 115, end: 119 };
 const MODS = { cmd: 'command', command: 'command', ctrl: 'control', control: 'control', alt: 'option', option: 'option', shift: 'shift' };
@@ -284,6 +284,12 @@ end run`, text, handle);
     return known.some((k) => k.toLowerCase().includes(heard.toLowerCase())) ? heard : closest(heard, known) || heard;
   };
 
+  // Types a name into WhatsApp's search. Cmd+A first: if an old search is still in the box, typing must replace it, not append to it.
+  const searchChats = async (name) => {
+    if (/\p{Cc}/u.test(name)) throw new Error('That is not a chat name.'); // a line break would be typed as Return
+    await osa('on run argv\ntell application "System Events"\nkeystroke "f" using {command down}\ndelay 0.15\nkeystroke "a" using {command down}\ndelay 0.1\nkeystroke (item 1 of argv)\nend tell\nend run', name);
+  };
+
   async function openChat(name) {
     await waFront();
     const win = await waWindow();
@@ -322,8 +328,7 @@ end run`, text, handle);
       const paneBefore = await pane().catch(() => null);
 
       await stillInWhatsApp(); // the user may have clicked elsewhere while we were measuring the window
-      // Cmd+A first: if an old search is still in the box, typing must replace it, not append to it.
-      await osa('on run argv\ntell application "System Events"\nkeystroke "f" using {command down}\ndelay 0.15\nkeystroke "a" using {command down}\ndelay 0.1\nkeystroke (item 1 of argv)\nend tell\nend run', name);
+      await searchChats(name);
       const resultsSettled = listBefore ? await settles(list, listBefore, 2500) : (await sleep(2000), null);
 
       // Down moves into the result list, Return opens the highlighted row. On this WhatsApp the first Down only moves focus and
@@ -365,7 +370,7 @@ end run`, text, handle);
 function run(argv) {
   const p = $.CGPointMake(Number(argv[0]), Number(argv[1]));
   for (const t of [$.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent($(), t, p, $.kCGMouseButtonLeft));
-}`, String(Math.round(x + 0.68 * w)), String(Math.round(y + h - 26))]);
+}`, '--', String(Math.round(x + 0.68 * w)), String(Math.round(y + h - 26))]);
     await sleep(100);
     await stillInWhatsApp();
     if (append) await sysevents('key code 124 using {command down}'); // to the end of the draft
@@ -440,7 +445,7 @@ function run(argv) {
     // 2. Search: it covers every chat, and its results are labelled (Chats / Groups in common), so a group is never taken for a person.
     await stillInWhatsApp();
     searched = true;
-    await osa('on run argv\ntell application "System Events"\nkeystroke "f" using {command down}\ndelay 0.15\nkeystroke "a" using {command down}\ndelay 0.1\nkeystroke (item 1 of argv)\nend tell\nend run', spoken);
+    await searchChats(spoken);
     let results = [], last = '';
     for (let i = 0; i < 14; i++) { // wait for the results to appear and stop changing
       await sleep(250);

@@ -391,7 +391,7 @@ module.exports = ({ run, osa, fn, confirm, events, browser, getTool = () => null
         const ext = path.extname(file).toLowerCase();
         let text;
         if (ext === '.pdf') text = await run(await ensure('pdftext'), [file]);
-        else if (['.doc', '.docx', '.rtf', '.rtfd', '.odt', '.html', '.htm', '.webarchive', '.wordml'].includes(ext)) text = await run('textutil', ['-convert', 'txt', '-stdout', file]);
+        else if (['.doc', '.docx', '.rtf', '.rtfd', '.odt', '.html', '.htm', '.webarchive', '.wordml'].includes(ext)) text = await run('textutil', ['-convert', 'txt', '-stdout', '-noload', file]);
         else {
           if (st.size > 5_000_000) throw new Error('That file is too big to read aloud.');
           const buf = fs.readFileSync(file);

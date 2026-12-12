@@ -160,6 +160,7 @@ module.exports = ({ run, osa, fn, confirm, now = () => new Date() }) => {
       run: async ({ app, position }) => {
         let name = app ? matchApp(app, await running()) : await frontApp();
         if (!name) { // not open yet: open it and wait for its window
+          if (/[\/\\]/.test(app)) throw new Error('Say the name of the app, not a path: I do not start programs by location.'); // as in open_app
           await run('open', ['-a', SAID[String(app).toLowerCase().trim()] || app]);
           for (let i = 0; i < 16 && !name; i++) { await sleep(250); name = matchApp(app, await running()); }
           if (!name) throw new Error(`I could not open ${app}.`);

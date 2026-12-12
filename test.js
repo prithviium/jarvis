@@ -17,6 +17,8 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
   assert.match(await runTool('open_app', { name: '/Users/nobody/Downloads/evil.app' }), /not a path/);
   assert.strictEqual(await runTool('set_clipboard', { text: 'jarvis-test' }), 'Copied.');
   assert.strictEqual(await runTool('get_clipboard', {}), 'jarvis-test');
+  await runTool('set_clipboard', { text: '-ereturn 1' });
+  assert.strictEqual(await runTool('get_clipboard', {}), '-ereturn 1', 'text that looks like an osascript option stays text, never runs');
   // Safety rules in control.js (none of these send a real key or click)
   const { keyScript } = require('./control');
   assert.strictEqual(keyScript('cmd+f'), 'keystroke "f" using {command down}');
@@ -27,7 +29,7 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
   process.env.JARVIS_CONTROL_APPS = 'no-such-app';
   assert.match(await runTool('type_text', { text: 'x' }), /^Error: I am not allowed to control/);
   assert.match(await runTool('click_ui_element', { label: 'Send' }), /^CONFIRMATION REQUIRED/); // parked, not clicked
-  for (const word of ['Forward', 'Allow', 'Authorize', 'Approve', 'Accept all', 'Share', 'Checkout', 'Subscribe', 'Install']) {
+  for (const word of ['Forward', 'Allow', 'Authorize', 'Approve', 'Accept all', 'Share', 'Checkout', 'Subscribe', 'Install', 'Comment', 'Merge pull request', 'Close issue']) {
     require('./tools').takePending(); // each is its own request, and every request starts by emptying the slot
     assert.match(await runTool('click_ui_element', { label: word }), /^CONFIRMATION REQUIRED/, `${word} needs a yes`);
   }
@@ -60,6 +62,8 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
   };
   assert.deepStrictEqual(runPage('Delete account', 'account', false), { out: 'RISKY delete account', clicked: false });
   assert.deepStrictEqual(runPage('Delete account', 'account', true), { out: 'CLICKED delete account', clicked: true });
+  assert.deepStrictEqual(runPage('Close issue', 'close', false), { out: 'RISKY close issue', clicked: false });
+  assert.deepStrictEqual(runPage('Close', 'close', false), { out: 'CLICKED close', clicked: true }, 'closing a dialog needs no yes');
   assert.deepStrictEqual(runPage('Open settings', 'settings', false), { out: 'CLICKED open settings', clicked: true });
   // A parked Return only runs in the app it was asked about (fake osa: nothing real is pressed).
   let front = 'WhatsApp';
@@ -195,6 +199,9 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
     wa.all.Ma = [{ name: 'Maa', section: 'Chats' }, { name: 'Mansi', section: 'Chats' }];
     wa.list = [{ name: 'Setting' }];
     assert.match(await runWith(c, 'whatsapp_open_chat', { name: 'Ma' }), /Several chats match "Ma": Maa, Mansi/);
+    wa.search = '';
+    assert.match(await runWith(c, 'whatsapp_open_chat', { name: 'Zed\rhello' }), /not a chat name/);
+    assert.strictEqual(wa.search, '', 'a name with a line break is never typed: it would press Return');
   }
   process.env.JARVIS_CONTROL_APPS = 'WhatsApp,Google Chrome'; // as before the WhatsApp block
   {
@@ -1169,6 +1176,9 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
 
     assert.strictEqual(await r('arrange_window', { app: 'chrome', position: 'left' }), 'Google Chrome is on the left.');
     assert.deepStrictEqual(scripts.at(-1).slice(1), ['Google Chrome', '0', '33', '756', '884'], 'below the menu bar, above the Dock');
+    const before = runs.length;
+    assert.match(await r('arrange_window', { app: '/Users/nobody/Downloads/evil.app', position: 'left' }), /not a path/);
+    assert.ok(!runs.slice(before).some(([cmd]) => cmd === 'open'), 'a path is never opened');
     assert.strictEqual(await r('arrange_window', { position: 'full' }), 'Google Chrome fills the screen.', 'no app: the one in front');
   }
   // Apple Notes: titles matched like contact names, newest first; locked and deleted notes left alone; adding escapes the text.

@@ -10,8 +10,8 @@ const run = (cmd, args) =>
     execFile(cmd, args, { timeout: 30000 }, (err, out, errout) =>
       err ? reject(new Error((errout.trim() || (err.killed ? `${cmd} timed out` : `${cmd} failed (exit ${err.code})`)))) : resolve(out.trim()))); // never err.message: it holds the whole script
 
-// Script args go through AppleScript's `argv`, never string-spliced into the script.
-const osa = (script, ...args) => run('osascript', ['-e', script, ...args]);
+// Script args go through AppleScript's `argv`, never string-spliced into the script. `--`: without it, text starting with "-e" runs as a script.
+const osa = (script, ...args) => run('osascript', ['-e', script, '--', ...args]);
 
 const getJSON = async (url) => {
   const res = await fetch(url, { signal: AbortSignal.timeout(10000), headers: { 'User-Agent': 'jarvis-assistant/1.0' } });
@@ -328,7 +328,7 @@ const tools = {
       if (!Number.isFinite(Number(level))) {
         if (!Number.isFinite(Number(change))) throw new Error('Say what level, or how much louder or quieter.');
         // One script: read, adjust and set (two separate scripts cost twice the start-up time).
-        return `Volume set to ${await osa('on run argv\nset v to (output volume of (get volume settings)) + (item 1 of argv as integer) - 1000\nif v > 100 then set v to 100\nif v < 0 then set v to 0\nset volume output volume v\nreturn v\nend run', String(Math.round(Number(change)) + 1000))}.`; // +1000: osascript reads a leading minus as an option
+        return `Volume set to ${await osa('on run argv\nset v to (output volume of (get volume settings)) + (item 1 of argv as integer)\nif v > 100 then set v to 100\nif v < 0 then set v to 0\nset volume output volume v\nreturn v\nend run', String(Math.round(Number(change))))}.`;
       }
       const n = Math.max(0, Math.min(100, Math.round(Number(level))));
       await osa('on run argv\nset volume output volume (item 1 of argv as integer)\nend run', String(n));

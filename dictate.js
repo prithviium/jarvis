@@ -3,7 +3,7 @@ const { execFile } = require('child_process');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const exec = (cmd, args) => new Promise((resolve, reject) => execFile(cmd, args, (err, out, errout) => (err ? reject(new Error((errout || err.message).trim())) : resolve(out))));
-const osa = (script, ...args) => exec('osascript', ['-e', script, ...args]);
+const osa = (script, ...args) => exec('osascript', ['-e', script, '--', ...args]); // `--`: text starting with "-e" would run as a script
 
 // Trailing space so two dictations in a row do not run together. (Silence and noise are already dropped in stt.js.)
 const cleanDictation = (raw) => {
