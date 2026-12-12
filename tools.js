@@ -113,13 +113,14 @@ async function calendarEvents(days) {
 // iCloud once removed a reminder a few seconds after Reminders had accepted it. So look for it again a little later; if it is gone,
 // add it once more, and if that does not stay either, say so out loud instead of leaving a reminder the user thinks exists.
 const reminderExists = (id) => osa('on run argv\ntell application "Reminders" to return exists reminder id (item 1 of argv)\nend run', id).then((r) => r !== 'false', () => true);
+const removedReminders = new Set(); // ids Jarvis deleted: the check below must not put them back
 function keepReminder(name, id, make, { wait = 4000, check = reminderExists } = {}) {
   const later = (fn) => setTimeout(fn, wait).unref?.();
   later(async () => {
-    if (await check(id)) return;
+    if (removedReminders.has(id) || await check(id)) return;
     console.log(`[reminders] "${name}" disappeared after it was added (iCloud sync); adding it again`);
     const again = await make().catch(() => '');
-    later(async () => { if (!again || !(await check(again))) events.emit('announce', `Sorry, ${process.env.JARVIS_USER_NAME || 'sir'}: your reminder "${name}" did not stay in Reminders. Please add it in the Reminders app.`); });
+    later(async () => { if (!again || (!removedReminders.has(again) && !(await check(again)))) events.emit('announce', `Sorry, ${process.env.JARVIS_USER_NAME || 'sir'}: your reminder "${name}" did not stay in Reminders. Please add it in the Reminders app.`); });
   });
 }
 
@@ -144,7 +145,12 @@ set out to ""
 tell application "Calendar"
   repeat with c in calendars
     if writable of c then
-      repeat with ev in (every event of c whose summary contains (item 1 of argv) and start date ≥ s and start date < e)
+      if (item 1 of argv) is "" then
+        set found to (every event of c whose start date ≥ s and start date < e)
+      else
+        set found to (every event of c whose summary contains (item 1 of argv) and start date ≥ s and start date < e)
+      end if
+      repeat with ev in found
         set out to out & (summary of ev) & sep & (uid of ev) & sep & ((start date of ev) - n) & sep & (((end date of ev) - (start date of ev)) div 60) & sep & (name of c) & linefeed
       end repeat
     end if
@@ -160,6 +166,47 @@ const findEventByUid = async (uid) => (await osa(`on run argv\ntell application 
   end repeat
 end tell
 return "no"\nend run`, uid).catch(() => 'yes')) === 'yes';
+
+// Which event was meant: one Jarvis added (recent: 1 = the last), else by title, day and the time it is at now. Throws the question to ask.
+async function eventMeant({ recent, title, day, current }) {
+  if (Number(recent) >= 1) {
+    const list = loadAdded();
+    const target = pickAdded(list, Number(recent));
+    if (!target) throw new Error(list.length ? `I have only added ${list.length} event${list.length === 1 ? '' : 's'}, so there is no number ${Math.round(Number(recent))}.` : 'I have not added any events. Ask the user which event, by name.');
+    if (!(await findEventByUid(target.uid))) { saveAdded(loadAdded().filter((e) => e.uid !== target.uid)); throw new Error(`"${target.title}" is no longer in your calendar.`); }
+    return target;
+  }
+  const name = String(title || '').trim();
+  const at = current ? new Date(current).getTime() : null;
+  if (at !== null && !Number.isFinite(at)) throw new Error('Give the current time as YYYY-MM-DDTHH:MM in local time.');
+  if (!name && at === null) throw new Error('Which event? Ask the user for its name or time, or whether they mean the one Jarvis added last.');
+  const on = at !== null ? String(current).slice(0, 10) : day;
+  const hits = (await findEventsNamed(name, on)).filter((h) => at === null || Math.abs(h.start - at) < 60000);
+  if (!hits.length) throw new Error(`I found no event${name ? ` called "${name}"` : ''}${at !== null ? ` at ${spokenTime(new Date(at))}` : on ? ` on ${on}` : ' in the next 30 days'}.`);
+  const same = hits.every((h) => h.title === hits[0].title && h.start === hits[0].start && h.minutes === hits[0].minutes);
+  if (hits.length > 1 && !same) throw new Error(`Several events match: ${hits.slice(0, 5).map(describeEvent).join('; ')}. Ask the user which one.`);
+  const added = loadAdded();
+  return [...hits].sort((a, b) => added.findIndex((e) => e.uid === b.uid) - added.findIndex((e) => e.uid === a.uid))[0]; // identical copies: the one added last
+}
+// Runs `lines` on the event `ev` with the uid in item 1. A repeating event is refused: Calendar hands over the series, so a move
+// shifts every day of it and a delete takes out its first day, not the one meant.
+const onEvent = (before, lines) => `on run argv
+${before}tell application "Calendar"
+  repeat with c in calendars
+    if writable of c then
+      set hits to (every event of c whose uid is (item 1 of argv))
+      if (count of hits) > 0 then
+        set ev to item 1 of hits
+        set r to recurrence of ev
+        if r is not missing value and r is not "" then return "repeats"
+${lines}
+      end if
+    end if
+  end repeat
+end tell
+return "missing"
+end run`;
+const REPEATS = (title) => `"${title}" repeats, and from here I can't change just the day you mean. Do it in the Calendar app.`;
 
 // ---- Meeting heads-up: a few minutes before an event in your own calendars, Jarvis says so (as a notification during a call). ----
 // Timed events (not all-day ones) starting within `minutes`, in calendars you can write to: [{ title, start }] with start in ms.
@@ -414,38 +461,74 @@ end tell\nend run`, name, ...when.args, String(length))).split('\t');
     def: fn('delete_calendar_event', 'Delete an event from the Calendar app. It always asks the user first, naming the event, its day, time and length. For an event Jarvis added: "delete the one I just added" / "the last one" -> recent 1, "delete the previous one" / "the one before" -> recent 2. Otherwise give its title, and its day when the user says one.',
       { recent: { type: 'number', description: '1 = the event Jarvis added last, 2 = the one before it' }, title: { type: 'string' }, day: { type: 'string', description: 'YYYY-MM-DD, only if the user gave a day' } }),
     run: async ({ recent, title, day }) => {
-      let target;
-      if (Number(recent) >= 1) {
-        const list = loadAdded();
-        target = pickAdded(list, Number(recent));
-        if (!target) throw new Error(list.length ? `I have only added ${list.length} event${list.length === 1 ? '' : 's'}, so there is no number ${Math.round(Number(recent))} to delete.` : 'I have not added any events I could delete. Ask the user which event, by name.');
-        if (!(await findEventByUid(target.uid))) { saveAdded(loadAdded().filter((e) => e.uid !== target.uid)); throw new Error(`"${target.title}" is no longer in your calendar, so there is nothing to delete.`); }
-      } else {
-        const name = String(title || '').trim();
-        if (!name) throw new Error('Which event? Ask the user for its name, or whether they mean the one Jarvis added last.');
-        const hits = await findEventsNamed(name, day);
-        if (!hits.length) throw new Error(`I found no event called "${name}"${day ? ` on ${day}` : ' in the next 30 days'}.`);
-        const same = hits.every((h) => h.title === hits[0].title && h.start === hits[0].start && h.minutes === hits[0].minutes);
-        if (hits.length > 1 && !same) throw new Error(`Several events match: ${hits.slice(0, 5).map(describeEvent).join('; ')}. Ask the user which one.`);
-        const added = loadAdded();
-        target = [...hits].sort((a, b) => added.findIndex((e) => e.uid === b.uid) - added.findIndex((e) => e.uid === a.uid))[0]; // identical copies: the one added last
-      }
+      const target = await eventMeant({ recent, title, day });
+      // Said before asking: no "yes" to something that will not happen.
+      if ((await osa(onEvent('', '        return "ok"'), target.uid)) === 'repeats') throw new Error(REPEATS(target.title));
       return control.confirm(`Delete ${describeEvent(target)}.`, async () => {
-        const gone = await osa(`on run argv\ntell application "Calendar"
-  repeat with c in calendars
-    if writable of c then
-      set hits to (every event of c whose uid is (item 1 of argv))
-      if (count of hits) > 0 then
-        delete item 1 of hits
-        return "deleted"
-      end if
-    end if
-  end repeat
-end tell
-return "missing"\nend run`, target.uid);
+        const gone = await osa(onEvent('', '        delete ev\n        return "deleted"'), target.uid);
+        if (gone === 'repeats') throw new Error(REPEATS(target.title));
         saveAdded(loadAdded().filter((e) => e.uid !== target.uid));
         return gone === 'deleted' ? `Deleted ${target.title}.` : `${target.title} was already gone.`;
       }, async () => `calendar|${target.uid}`, `Delete “${target.title}”, ${spokenTime(new Date(target.start))}, ${durationWords(target.minutes)}${target.cal ? `, from your ${target.cal} calendar` : ''}?`);
+    },
+  },
+  move_calendar_event: {
+    def: fn('move_calendar_event', 'Move a calendar event to a new time, keeping its length. Say which one by title, or by the time it is at now ("push my 4 pm meeting to 5": current = today 16:00, to = today 17:00, no title unless the user names the event). "recent" 1 = the event Jarvis added last.',
+      { to: { type: 'string', description: 'new start, local YYYY-MM-DDTHH:MM' }, title: { type: 'string' }, current: { type: 'string', description: 'its start now, local YYYY-MM-DDTHH:MM' }, day: { type: 'string', description: 'YYYY-MM-DD' }, recent: { type: 'number' } }, ['to']),
+    run: async ({ to, title, current, day, recent }) => {
+      const when = localTime(to);
+      const target = await eventMeant({ recent, title, day, current });
+      // The order of the two writes matters: an event may never start after it ends, even for a moment.
+      // Invitations are refused: moving one can send the other people an update.
+      const out = await osa(onEvent(`${AS_DATE}\n`, `        if (count of attendees of ev) > 0 then return "invitees"
+        set was to start date of ev
+        set len to (end date of ev) - was
+        if d > was then
+          set end date of ev to d + len
+          set start date of ev to d
+        else
+          set start date of ev to d
+          set end date of ev to d + len
+        end if
+        return "moved" & (ASCII character 9) & ((was - (current date)) div 1)`), target.uid, ...when.args);
+      if (out === 'repeats') throw new Error(REPEATS(target.title));
+      if (out === 'invitees') throw new Error(`"${target.title}" has other people invited, and moving it could send them an update. Do it in the Calendar app.`);
+      if (!out.startsWith('moved')) throw new Error(`"${target.title}" is no longer in your calendar.`);
+      const was = new Date(Math.round((Date.now() + Number(out.split('\t')[1]) * 1000) / 60000) * 60000);
+      saveAdded(loadAdded().map((e) => (e.uid === target.uid ? { ...e, start: when.date.getTime() } : e)));
+      return `Moved ${target.title} from ${spokenTime(was)} to ${spokenTime(when.date)}.`;
+    },
+  },
+  finish_reminder: {
+    def: fn('finish_reminder', 'Tick off a reminder ("mark the milk reminder done") or delete it ("delete that reminder"). Deleting asks the user first. title: the words that identify it, without "reminder".',
+      { title: { type: 'string' }, action: { type: 'string', enum: ['done', 'delete'] } }, ['title', 'action']),
+    run: async ({ title, action }) => {
+      const said = String(title || '').trim().replace(/^(?:the|my)\s+|\s+reminder$/gi, '');
+      if (!said) throw new Error('Which reminder?');
+      if (action !== 'done' && action !== 'delete') throw new Error('Done, or delete?');
+      const found = (await osa(`on run argv
+set out to ""
+tell application "Reminders"
+  repeat with r in (reminders whose completed is false and name contains (item 1 of argv))
+    set out to out & (id of r) & (ASCII character 9) & (name of r) & linefeed
+  end repeat
+end tell
+return out
+end run`, said)).split('\n').filter((l) => l.includes('\t')).map((l) => { const [id, ...rest] = l.split('\t'); return { id, name: rest.join('\t') }; });
+      const exact = found.filter((r) => r.name.toLowerCase() === said.toLowerCase());
+      const hits = exact.length ? exact : found;
+      if (!hits.length) throw new Error(`I found no open reminder with "${said}".`);
+      if (hits.some((r) => r.name !== hits[0].name)) throw new Error(`Several reminders match: ${hits.slice(0, 5).map((r) => r.name).join('; ')}. Ask the user which one.`);
+      const { id, name } = hits[0];
+      if (action === 'done') {
+        await osa('on run argv\ntell application "Reminders" to set completed of (reminder id (item 1 of argv)) to true\nend run', id);
+        return `Ticked off: ${name}.`;
+      }
+      return control.confirm(`Delete the reminder ${name}.`, async () => {
+        removedReminders.add(id);
+        await osa('on run argv\ntell application "Reminders" to delete (reminder id (item 1 of argv))\nend run', id);
+        return `Deleted the reminder ${name}.`;
+      }, async () => `reminder|${id}`, `Delete the reminder “${name}”?`);
     },
   },
   gmail_unread: {
@@ -612,7 +695,7 @@ for (const name of ['weather', 'news', 'wikipedia', 'look_at_screen', 'get_clipb
 const GROUPS = {
   // The everyday tools (no group of their own): sent when no other group matched, or loaded with use_tools. Memory words bring
   // them too: in the middle of a GitHub conversation, "remember that…" otherwise asked for a tool that was not sent (one wasted call).
-  core: /\b(remember|forget|forgot|keep in mind|yaad|bhool|bhul)\b|know about me|याद|भूल/i,
+  core: /\b(remember|forget|forgot|keep in mind|yaad|bhool|bhul|remind(er)?s?|meetings?|events?|calendar)\b|know about me|याद|भूल/i,
   control: /rewrite|rephrase|polite|grammar|spelling|translate|shorten|formal|selected|selection|imessage|\bsms\b|discord|\bmute me\b|deafen|\bvoice (call|channel)\b|whats ?app|chat|message|\btype\b|\bwrite\b|\btext\b|press|click|\btabs?\b|chrome|safari|brave|browser|\bkeys?\b|send|reply|button|scroll|bhej|likh|dabao|khol|\bphone\b|\bnumber\b|\bmobile\b|contacts?\b|e-?mail (address|id)/i, // contact words: contact_info lives here
   github: /git ?hub|\brepos?\b|repositor|pull request|\bprs?\b|\bissues?\b|commit|\bci\b|\bbuild\b|workflow|pipeline|notification|\bstars?\b|starred|followers?|\bmerge|re-?run/i, // never "check": "check the weather" would get only GitHub tools
   notes: /\bnotes?\b|notepad/i, // never "shopping list" alone: that may be a Reminders list

@@ -250,7 +250,7 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
   global.fetch = async () => ({ status: 200, ok: true, json: async () => ({ choices: [{ message: { content: modelSays } }] }) });
   try {
     yesParked = { run: async () => { ran++; return 'Pressed return.'; } };
-    assert.strictEqual(await brain.ask('yes'), '');
+    assert.strictEqual(await brain.ask('yes'), 'Pressed return.', 'what was done after the yes is said');
     assert.strictEqual(ran, 1, 'a yes runs the parked action');
     yesParked = { run: async () => { ran++; return 'Pressed return.'; } };
     assert.strictEqual(await brain.ask('what is your name'), 'Hello, sir.');
@@ -302,7 +302,7 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
     assert.deepStrictEqual(ran.at(-2), ['open', 'maps://?daddr=IGI%20Airport%20%26%20T3&dirflg=w']);
     assert.match(ran.at(-1).join(' '), /Maps" to activate/);
     const { groupsFor, definitionsFor } = require('./tools');
-    for (const [said, needs] of [['what does this mean', 'look_at_screen'], ['remind me to pay 500 rupees to the milkman', 'add_reminder'], ['50 dollars in rupees', 'convert_currency'], ['50 dollar kitne rupaye', 'convert_currency']]) {
+    for (const [said, needs] of [['what does this mean', 'look_at_screen'], ['remind me to pay 500 rupees to the milkman', 'add_reminder'], ['delete the milk reminder', 'finish_reminder'], ['push my 4 pm meeting to 5', 'move_calendar_event'], ['50 dollars in rupees', 'convert_currency'], ['50 dollar kitne rupaye', 'convert_currency']]) {
       const g = groupsFor(said);
       if (!g.size) g.add('core'); // as in brain.js
       assert.ok(definitionsFor(g).some((d) => d.function.name === needs), `"${said}" gets ${needs}`);
@@ -311,6 +311,75 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
     assert.deepStrictEqual(await route('What does ubiquitous mean?'), { tool: 'define', args: { word: 'ubiquitous' } });
     assert.deepStrictEqual(await route('define serendipity'), { tool: 'define', args: { word: 'serendipity' } });
     assert.strictEqual(await route('what does this mean'), null, 'that is about the screen');
+  }
+  // Ticking off and deleting reminders, and moving events. The real tools, with osascript faked: nothing is touched.
+  {
+    const cp = require('child_process');
+    const realExec = cp.execFile, toolsPath5 = require.resolve('./tools'), keep5 = require.cache[toolsPath5];
+    const scripts = [];
+    let reminders = [['r1', 'Buy milk'], ['r2', 'Milk the cow']], events = [], wrote = 'moved\t-60';
+    process.env.JARVIS_ADDED_EVENTS_FILE = path.join(os.tmpdir(), `jarvis-test-added-${process.pid}.json`);
+    cp.execFile = (cmd, args, opts, cb) => {
+      const script = args[1] || '', rest = args.slice(3);
+      scripts.push([script, ...rest]);
+      let out = '';
+      if (script.includes('name contains')) out = reminders.filter(([, n]) => n.toLowerCase().includes(rest[0].toLowerCase())).map((r) => r.join('\t')).join('\n');
+      else if (script.includes('summary of ev) & sep')) out = events.filter(([t]) => t.includes(rest[0])).map(([t, uid, start]) => [t, uid, Math.round((start - Date.now()) / 1000), 30, 'Home'].join('\t')).join('\n');
+      else if (script.includes('set r to recurrence')) out = wrote;
+      cb(null, out, '');
+    };
+    delete require.cache[toolsPath5];
+    const T = require('./tools');
+    cp.execFile = realExec; require.cache[toolsPath5] = keep5;
+    try {
+      assert.match(await T.runTool('finish_reminder', { title: 'milk', action: 'done' }), /^Error: Several reminders match: Buy milk; Milk the cow/);
+      assert.strictEqual(await T.runTool('finish_reminder', { title: 'the buy milk reminder', action: 'done' }), 'Ticked off: Buy milk.');
+      assert.ok(scripts.at(-1)[0].includes('set completed') && scripts.at(-1)[1] === 'r1');
+      assert.match(await T.runTool('finish_reminder', { title: 'cow', action: 'delete' }), /CONFIRMATION REQUIRED[\s\S]*Delete the reminder “Milk the cow”\?/);
+      assert.ok(!scripts.some(([s]) => s.includes('delete (reminder')), 'nothing deleted before the yes');
+      assert.strictEqual(await T.takePending().run(), 'Deleted the reminder Milk the cow.');
+      let remade = 0;
+      T.keepReminder('Milk the cow', 'r2', async () => { remade++; return 'r3'; }, { wait: 5, check: async () => false });
+      await new Promise((r) => setTimeout(r, 40));
+      assert.strictEqual(remade, 0, 'a reminder Jarvis deleted is not put back');
+      const day = new Date(Date.now() + 2 * 86400000), local = (h) => { const p = (n) => String(n).padStart(2, '0'); return `${day.getFullYear()}-${p(day.getMonth() + 1)}-${p(day.getDate())}T${p(h)}:00`; };
+      events = [['Standup', 'e1', new Date(local(10)).getTime()], ['Sync with Rishabh', 'e2', new Date(local(16)).getTime()]];
+      assert.match(await T.runTool('move_calendar_event', { current: local(16), to: local(17) }), /^Moved Sync with Rishabh from .* to /, 'found by its time, no title needed');
+      assert.deepStrictEqual(scripts.at(-1).slice(1, 2), ['e2']);
+      assert.match(await T.runTool('move_calendar_event', { current: local(12), to: local(17) }), /^Error: I found no event at /);
+      for (const [answer, says] of [['repeats', /repeats, and from here/], ['invitees', /other people invited/], ['missing', /no longer in your calendar/]]) {
+        wrote = answer;
+        assert.match(await T.runTool('move_calendar_event', { title: 'Standup', to: local(11) }), says);
+      }
+      assert.match(await T.runTool('move_calendar_event', { title: 'Standup', to: '2020-01-01T10:00' }), /already passed/);
+      wrote = 'repeats';
+      assert.match(await T.runTool('delete_calendar_event', { title: 'Standup' }), /^Error: "Standup" repeats/, 'refused before the question, not after the yes');
+      assert.strictEqual(T.takePending(), null);
+    } finally {
+      fs.rmSync(process.env.JARVIS_ADDED_EVENTS_FILE, { force: true });
+      delete process.env.JARVIS_ADDED_EVENTS_FILE;
+    }
+  }
+  // A word after an action, built from the call, never talking over playback.
+  {
+    const toolsPath6 = require.resolve('./tools'), brainPath6 = require.resolve('./brain');
+    const realTools6 = require.cache[toolsPath6], keep6 = require.cache[brainPath6];
+    delete require.cache[brainPath6];
+    require.cache[toolsPath6] = { id: toolsPath6, filename: toolsPath6, loaded: true, exports: { definitions: [], definitionsFor: () => [], groupsFor: () => new Set(), GROUPS: {}, isReadOnly: () => false, takePending: () => null, runTool: async () => 'Done.' } };
+    const b6 = require('./brain');
+    require.cache[toolsPath6] = realTools6; require.cache[brainPath6] = keep6;
+    const realFetch6 = global.fetch;
+    const after = async (said, ...calls) => {
+      let i = 0;
+      global.fetch = async () => ({ status: 200, ok: true, json: async () => ({ choices: [{ message: i++ === 0 ? { content: null, tool_calls: calls.map(([name, args], k) => ({ id: `d${k}`, type: 'function', function: { name, arguments: JSON.stringify(args) } })) } : { content: 'SILENT' } }] }) });
+      return b6.ask(said);
+    };
+    try {
+      assert.strictEqual(await after('please bring up my channel on youtube dot com', ['open_url', { url: 'https://www.youtube.com/@x?a=1' }]), "Here's youtube.com, sir.", 'the site, never the whole address');
+      assert.strictEqual(await after('next one please my friend', ['media_control', { action: 'next' }]), '', 'music is not talked over');
+    } finally {
+      global.fetch = realFetch6;
+    }
   }
   // A web address the model builds after reading other text could carry your data out (https://x.example/?d=<clipboard>).
   {
@@ -926,7 +995,7 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
     const fetches = [];
     global.fetch = async (...a) => { fetches.push(a); throw new Error('the model must not be called'); };
     try {
-      assert.strictEqual(await quickBrain.ask('open notes'), '', 'silent on success');
+      assert.strictEqual(await quickBrain.ask('open notes'), 'Opened Spotify, sir.', 'a short word that it happened');
       assert.ok(calls.includes('open_app') && fetches.length === 0, 'no model request');
       assert.strictEqual(await quickBrain.ask('what time is it').then((r) => /^It is .* sir\.$/.test(r)), true);
       toolResult = 'Error: Neither Spotify nor Music is open.';
