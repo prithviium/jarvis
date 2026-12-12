@@ -1,4 +1,4 @@
-const { definitionsFor, groupsFor, GROUPS, isReadOnly, runTool, takePending } = require('./tools');
+const { definitionsFor, groupsFor, GROUPS, isReadOnly, runTool, takePending, confirm } = require('./tools');
 const memory = require('./memory');
 const local = require('./local');
 const fn = (name, description, properties = {}, required = []) => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } });
@@ -22,6 +22,16 @@ const QUIET = new Set(['github_open', 'whatsapp_open_chat', 'switch_tab', 'open_
 const SAY_BACK = new Set(['add_reminder', 'add_calendar_event', 'add_to_note', 'quit_app', 'take_screenshot', 'set_wifi', 'set_brightness', 'power', 'arrange_window']);
 // The question a parked action asks, word for word ("Send "Hi" to Prithviraj?" may itself hold quotes).
 const askedQuestion = (result) => (String(result).match(/exactly: "([\s\S]+)" and wait for their answer\.?$/) || [])[1] || '';
+// After Jarvis has read other text, a web address it builds itself could carry your data out (https://x.example/?d=<clipboard>).
+// So it goes straight only to an address found word for word in what you said or in what it read.
+// shortcut: covers this request only (not older replies or memory), and typing into a web page is a separate path.
+const WEB_ADDRESS = new Set(['open_url', 'read_page']);
+const bare = (u) => { try { return new URL(String(u).replace(/[).,;:!?\]]+$/, '')).href; } catch { return ''; } };
+const addresses = (texts) => (texts.join('\n').match(/https?:\/\/[^\s"'<>]+/gi) || []).map(bare);
+// Nothing but the host would leave: no path, query, login or port.
+const hostOnly = (u) => u.pathname === '/' && !(u.search || u.hash || u.username || u.password || u.port);
+// "open youtube": every part of the site's name is in your own words, so it cannot be carrying anything you did not say.
+const youNamed = (u, said) => hostOnly(u) && u.hostname.includes('.') && u.hostname.replace(/^www\./, '').split('.').slice(0, -1).every((l) => l.length > 2 && said.toLowerCase().replace(/[^a-z0-9]/g, '').includes(l));
 // Words that mean the request goes on after this step ("…and add a meeting"), so the model must take the next step.
 const MORE_TO_DO = /\b(and|then|also|after|before|aur|phir|fir)\b/i;
 // Words that mean the user wants to see a Google page themselves.
@@ -285,6 +295,8 @@ async function ask(userText, { onTool, stats = {} } = {}) {
   const confirmations = []; // what a reminder or event tool said it did, spoken if the model stays silent
   let reply = '';
   let quietOnly = !ASKS_SOMETHING.test(userText);
+  const read = []; // tool results of earlier steps
+  const made = []; // what the model passed to other tools: one that echoes it back does not make an address trusted
 
   const runCall = async (call) => {
     let name = call.function.name;
@@ -305,6 +317,18 @@ async function ask(userText, { onTool, stats = {} } = {}) {
     const key = `${name} ${JSON.stringify(args)}`;
     if (failed.has(key)) return 'Error: that exact action already failed, so I did not repeat it. Tell the user.';
     if (gate && !gate.test(userText)) return 'Error: I only change my memory when the user asks me to.';
+    if (WEB_ADDRESS.has(name) && args.url && read.length) {
+      const url = bare(args.url);
+      const u = url && new URL(url);
+      if (!u || (!youNamed(u, userText) && !addresses([userText]).includes(url) && (!addresses(read).includes(url) || addresses(made).includes(url)))) {
+        // Asked about only when the spoken host is all that would leave. Never for a page: after a "yes" its text would have nowhere to go.
+        if (name === 'open_url' && u && hostOnly(u)) {
+          return confirm(`Open ${u.hostname}.`, () => runTool(name, args), async () => 'web', `Shall I open ${u.hostname}?`).catch((e) => `Error: ${e.message}`);
+        }
+        return 'Error: I did not go to that address: I put it together after reading other text, so it could carry your data out. Only an address from what I read, or one you ask for on its own.';
+      }
+    }
+    if (!WEB_ADDRESS.has(name)) made.push(...Object.values(args || {}).flat().map(String));
     onTool?.(name, args);
     const result = await runTool(name, args);
     if (/^Error/.test(result)) failed.add(key);
@@ -356,6 +380,7 @@ async function ask(userText, { onTool, stats = {} } = {}) {
     msg.tool_calls.forEach((call, k) => {
       if (/^Error|CONFIRMATION REQUIRED/.test(results[k])) quietOnly = false; // failures and questions must reach the user
       messages.push({ role: 'tool', tool_call_id: call.id, content: results[k] });
+      if (call.function.name !== 'use_tools') read.push(results[k]);
       if (!/^Error/.test(results[k])) looked.add(call.function.name);
     });
     // use_tools alone only loaded tools: the real work still needs the next step.

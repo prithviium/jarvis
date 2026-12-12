@@ -175,6 +175,7 @@ JARVIS can switch Chrome tabs, open a WhatsApp chat, type text, press keys and c
 - Talking to it again (double-tap Control) cancels whatever it was doing.
 - Every action is logged to `~/Library/Logs/jarvis-actions.log`.
 - Text on screens, web pages and emails is treated as data, never as orders.
+- After reading anything, it will not make up a web address and go there (your data could ride along in it): it opens only an address you said or one found in what it read, and otherwise asks first or refuses.
 
 Needs the **Accessibility** permission (typing/clicking) and **Automation** for Chrome/WhatsApp. Clicking by label uses the app's accessibility tree, so it can be slow, and some apps (Electron ones like Claude/Slack) expose nothing to click.
 
