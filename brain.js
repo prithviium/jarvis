@@ -16,7 +16,7 @@ const history = [];
 // Turns that fell out of `history`, kept as a few short lines so "what did I ask you earlier?" and "that repo" still work.
 const earlier = [];
 // Actions whose success needs no spoken words: when the model only calls these and they all worked, skip the second model call (about a second faster).
-const QUIET = new Set(['github_open', 'whatsapp_open_chat', 'switch_tab', 'open_app', 'open_url', 'web_search', 'set_volume', 'set_mute', 'lock_screen', 'set_clipboard', 'media_control', 'open_file', 'set_dark_mode', 'youtube_channel', 'youtube_search', 'youtube_play', 'youtube_play_nth', 'discord_voice', 'use_tools']);
+const QUIET = new Set(['github_open', 'whatsapp_open_chat', 'switch_tab', 'open_app', 'open_url', 'web_search', 'set_volume', 'set_mute', 'lock_screen', 'set_clipboard', 'media_control', 'open_file', 'set_dark_mode', 'youtube_channel', 'youtube_search', 'youtube_play', 'youtube_play_nth', 'discord_voice', 'get_directions', 'use_tools']);
 // Reminders and events are said back ("Reminder added: Call Maa, alerting Thursday at 6:00 pm."), so a wrong day or time is caught at once.
 // Done in code: the model sometimes answers SILENT after them anyway.
 const SAY_BACK = new Set(['add_reminder', 'add_calendar_event', 'add_to_note', 'quit_app', 'take_screenshot', 'set_wifi', 'set_brightness', 'power', 'arrange_window']);
@@ -37,7 +37,7 @@ const MORE_TO_DO = /\b(and|then|also|after|before|aur|phir|fir)\b/i;
 // Words that mean the user wants to see a Google page themselves.
 const SHOW_GOOGLE = /\b(open|show|google|browser|tab|results?|khol|kholo|dikha|dikhao)\b/i;
 // The model can ask for a tool group the request did not obviously need (handled here, not in tools.js).
-const USE_TOOLS = fn('use_tools', `Load more tools when none of yours fit the request, then use them. Groups: core (calendar, reminders, weather, news, mail, memory, volume, clipboard, shortcuts, briefing, the screen), control (type, click, press keys, WhatsApp, Discord voice, browser tabs), github (repos, pull requests, issues, CI), files (find, read, open files and PDFs), media (play or control music; YouTube channels, search and playing videos), web (search the web for answers, read a page), system (battery, disk, dark mode, timers, calculator).`,
+const USE_TOOLS = fn('use_tools', `Load more tools when none of yours fit the request, then use them. Groups: core (calendar, reminders, weather, news, mail, memory, volume, clipboard, shortcuts, briefing, the screen), control (type, click, press keys, WhatsApp, Discord voice, browser tabs), github (repos, pull requests, issues, CI), files (find, read, open files and PDFs), media (play or control music; YouTube channels, search and playing videos), web (search the web for answers, read a page), system (battery, disk, dark mode, timers, calculator), everyday (unit and currency conversion, word meanings, Maps directions).`,
   { group: { type: 'string', enum: Object.keys(GROUPS) } }, ['group']);
 // The whole sentence must be the answer: "Okay, don't send it" or "yes but change it" is not a yes. Politeness after it is fine.
 // Devanagari has no word boundaries for \b, so it gets its own pattern.
@@ -276,6 +276,7 @@ async function ask(userText, { onTool, stats = {} } = {}) {
       if (mine !== gen) return '';
       if (/^Error/.test(result)) reply = `Sorry, ${process.env.JARVIS_USER_NAME || 'sir'}. ${result.replace(/^Error:\s*/, '').split(/(?<=[.!?])\s/)[0]}`;
       else if (/^CONFIRMATION REQUIRED/.test(result)) reply = askedQuestion(result);
+      else if (quick.tool === 'define') reply = result.replace(/\[[^\]]*\]|\([^)]*\)/g, '').replace(/ 1(?= )/g, '').split(/:| • | 2 |(?<=\.) /)[0].slice(0, 200).replace(/\s+/g, ' ').trim(); // the first meaning, without its examples
       else if (quick.tool === 'run_shortcut') reply = (result.match(/returned: ([\s\S]+)$/) || [])[1] || ''; // a shortcut's answer is said aloud
     }
     console.log(`[brain] answered locally (no model): ${quick.tool || 'say'}`);

@@ -620,8 +620,15 @@ const GROUPS = {
   media: /music|song|\bplay|pause|resume|\bskip|next track|previous|\btrack|spotify|playing|album|artist|playlist|gaana|gana|youtube|channel|\bvideos?\b|\bwatch|shorts|\b(first|second|third|fourth|fifth)\b/i,
   web: /\bpage\b|article|website|\bsite\b|\blink\b|summar|search|look up|google|price|cost|latest|internet|online|review|how (do|to|can)|\bvs\b|compare/i,
   system: /\bquit\b|\bclose\b|screen ?shot|screen ?grab|wi-?fi|\bbright|\bdim\b|dimmer|darker|restart|reboot|shut ?down|\bsleep\b|\bwindows?\b|left half|right half|(on|to) the (left|right|top|bottom)\b|\bcorner\b|\bcent(er|re) (it|this|the)\b|side by side|maximi[sz]e|full ?screen|\bsnap\b|arrange|battery|charge|disk|storage|space|uptime|dark mode|light mode|timer|alarm|remind me in|minutes?\b|seconds?\b|calculat|percent|\bplus\b|\bminus\b|\btimes\b|divided|\d\s*[-+*/x%^]\s*\d|\d\s*%|how much is|square root|memory|ram\b/i,
+  // Conversions, meanings and directions. A group of their own so they bring the everyday tools along (see groupsFor).
+  everyday: /convert|currenc|exchange rate|rupees?|dollars?|euros?|dirhams?|\byen\b|\bpounds?\b|\bmiles?\b|kilomet|\bkms?\b|\bfeet\b|inch(es)?\b|\bkg\b|kilos?\b|\bgrams?\b|ounces?|celsius|fahrenheit|lit(re|er)s?\b|gallons?|\bacres?\b|\bmean(s|ing)?\b|\bdefine\b|definition|matlab|directions?\b|navigate|\broute\b|how (do|can) i get|take me to|rasta|rupa?y[ea]|rupiya/i,
 };
-const groupsFor = (text) => new Set(Object.keys(GROUPS).filter((g) => GROUPS[g].test(text)));
+const groupsFor = (text) => {
+  const groups = new Set(Object.keys(GROUPS).filter((g) => GROUPS[g].test(text)));
+  // Its words turn up in other requests ("remind me to pay 500 rupees", "what does this mean"), which still need their own tools.
+  if (groups.has('everyday')) groups.add('core');
+  return groups;
+};
 const ALWAYS = new Set(['open_app', 'open_url']); // cheap and needed by almost any kind of request
 // Tool descriptions are most of each request's tokens, and Groq's free tier allows 8000 a minute: send only what the request needs.
 const definitionsFor = (groups) => Object.entries(tools).filter(([name, t]) => !t.hidden && (t.group ? groups.has(t.group) : groups.has('core') || ALWAYS.has(name))).map(([, t]) => t.def);

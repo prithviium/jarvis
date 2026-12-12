@@ -274,6 +274,44 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
   } finally {
     global.fetch = realFetch;
   }
+  // Everyday answers: units from our own table, rates from a free service, meanings from the Mac's dictionary, directions in Maps.
+  {
+    const fetched = [], ran = [];
+    const real = require('util').promisify(require('child_process').execFile);
+    const e = require('./extras')({ osa: async () => '', fn: (name) => ({ function: { name } }), events: new (require('events'))(), browser: {},
+      run: async (cmd, args) => { ran.push([cmd, ...args]); return cmd === 'osascript' && args.includes('JavaScript') ? (await real(cmd, args)).stdout.trim() : ''; },
+      fetchImpl: async (url) => { fetched.push(url); return { ok: true, json: async () => (url.includes('XYZ') ? [] : [{ rate: 92.5, date: '2026-12-12' }]) }; } });
+    const go = (name, args) => e[name].run(args).catch((err) => `Error: ${err.message}`);
+    const units = async (amount, from, to) => go('convert_units', { amount, from, to });
+    assert.strictEqual(await units(5, 'mile', 'km'), '5 mile is 8.04672 km.');
+    assert.strictEqual(await units(-40, 'C', 'F'), '-40 C is -40 F.');
+    assert.strictEqual(await units(0, 'K', 'C'), '0 K is -273.15 C.');
+    assert.strictEqual(await units(1, 'sq_ft', 'sq_m'), '1 sq ft is 0.092903 sq m.');
+    assert.strictEqual(await units(100, 'km/h', 'mph'), '100 km/h is 62.1371 mph.');
+    assert.match(await units(1, 'kg', 'km'), /cannot convert kg to km/);
+    assert.strictEqual(await go('convert_currency', { amount: 50, from: 'usd', to: 'INR' }), '50 USD is about 4,625 INR (rate 92.5 on 2026-12-12).');
+    assert.deepStrictEqual(fetched, ['https://api.frankfurter.dev/v2/rates?base=USD&quotes=INR'], 'only the two codes are sent');
+    assert.match(await go('convert_currency', { amount: 1, from: 'USD', to: 'INR&x=1' }), /3-letter codes/);
+    assert.strictEqual(fetched.length, 1, 'refused before any request');
+    assert.match(await go('convert_currency', { amount: 1, from: 'USD', to: 'XYZ' }), /no exchange rate/);
+    const meaning = await go('define', { word: 'ubiquitous' });
+    assert.match(meaning, /^ubiquitous adjective present, appearing, or found everywhere:/, 'no pronunciation or syllables');
+    assert.match(await go('define', { word: '-e' }), /not in the Mac's dictionary|^-?e /i, 'a word that looks like an option stays a word');
+    assert.match(await go('define', { word: 'qzxvbn' }), /not in the Mac's dictionary/);
+    assert.strictEqual(await go('get_directions', { to: 'IGI Airport & T3', mode: 'walk' }), 'Directions to IGI Airport & T3 are open in Maps.');
+    assert.deepStrictEqual(ran.at(-2), ['open', 'maps://?daddr=IGI%20Airport%20%26%20T3&dirflg=w']);
+    assert.match(ran.at(-1).join(' '), /Maps" to activate/);
+    const { groupsFor, definitionsFor } = require('./tools');
+    for (const [said, needs] of [['what does this mean', 'look_at_screen'], ['remind me to pay 500 rupees to the milkman', 'add_reminder'], ['50 dollars in rupees', 'convert_currency'], ['50 dollar kitne rupaye', 'convert_currency']]) {
+      const g = groupsFor(said);
+      if (!g.size) g.add('core'); // as in brain.js
+      assert.ok(definitionsFor(g).some((d) => d.function.name === needs), `"${said}" gets ${needs}`);
+    }
+    const route = require('./local').route;
+    assert.deepStrictEqual(await route('What does ubiquitous mean?'), { tool: 'define', args: { word: 'ubiquitous' } });
+    assert.deepStrictEqual(await route('define serendipity'), { tool: 'define', args: { word: 'serendipity' } });
+    assert.strictEqual(await route('what does this mean'), null, 'that is about the screen');
+  }
   // A web address the model builds after reading other text could carry your data out (https://x.example/?d=<clipboard>).
   {
     const toolsPath4 = require.resolve('./tools'), brainPath4 = require.resolve('./brain');

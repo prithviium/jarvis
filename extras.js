@@ -117,6 +117,38 @@ function calculate(expression) {
   return Number.isInteger(n) ? String(n) : String(Number(n.toPrecision(10)));
 }
 
+// ---- Everyday answers. Units are a table of our own: macOS `units` gave wrong numbers without an error ("square feet" as feet). ----
+// Each entry is its size in the kind's base unit (metre, kilogram, litre, square metre, metres a second, byte). Volumes are US.
+const UNITS = {
+  length: { mm: 0.001, cm: 0.01, m: 1, km: 1000, in: 0.0254, ft: 0.3048, yd: 0.9144, mile: 1609.344, nautical_mile: 1852 },
+  mass: { mg: 1e-6, g: 0.001, kg: 1, tonne: 1000, oz: 0.028349523125, lb: 0.45359237, stone: 6.35029318, tola: 0.0116638038 },
+  volume: { ml: 0.001, l: 1, tsp: 0.00492892159375, tbsp: 0.01478676478125, fl_oz: 0.0295735295625, cup: 0.2365882365, us_pint: 0.473176473, us_gallon: 3.785411784 },
+  area: { sq_m: 1, sq_ft: 0.09290304, sq_yd: 0.83612736, sq_km: 1e6, sq_mile: 2589988.110336, acre: 4046.8564224, hectare: 1e4 },
+  speed: { 'm/s': 1, 'km/h': 1 / 3.6, mph: 0.44704, knot: 1852 / 3600 },
+  data: { KB: 1e3, MB: 1e6, GB: 1e9, TB: 1e12 },
+};
+const TEMPERATURE = ['C', 'F', 'K'];
+const UNIT_NAMES = [...Object.values(UNITS).flatMap(Object.keys), ...TEMPERATURE];
+function convertUnits(amount, from, to) {
+  if (TEMPERATURE.includes(from) && TEMPERATURE.includes(to)) {
+    const c = from === 'C' ? amount : from === 'F' ? (amount - 32) * 5 / 9 : amount - 273.15;
+    return to === 'C' ? c : to === 'F' ? c * 9 / 5 + 32 : c + 273.15;
+  }
+  const kind = Object.values(UNITS).find((k) => Object.hasOwn(k, from) && Object.hasOwn(k, to));
+  if (!kind) throw new Error(`I cannot convert ${from} to ${to}.`);
+  return amount * kind[from] / kind[to];
+}
+const number = (n) => n.toLocaleString('en-IN', { maximumSignificantDigits: 6 });
+// The Mac's own Dictionary (offline). Pronunciations and the history of the word are cut: they cannot be read aloud.
+const LOOK_UP = `ObjC.import('CoreServices');
+function run(argv) {
+  const word = $(argv[0]);
+  return ObjC.unwrap(ObjC.castRefToObject($.DCSCopyTextDefinition($(), word, $.CFRangeMake(0, word.length)))) || '';
+}`;
+const readable = (text) => String(text).split(/\b(?:DERIVATIVES|ORIGIN|PHRASES|PHRASAL VERBS)\b/)[0]
+  // Only the headword's pronunciation and those in brackets: a lone "|" also separates two examples.
+  .replace(/\([^()]*\|[^()]*\)/g, '').replace(/\|[^|]*\|/, '').replace(/\S*·\S*/, '').replace(/\s+/g, ' ').trim();
+
 module.exports = ({ run, osa, fn, confirm, events, browser, getTool = () => null, spotify = require('./spotify')(), fetchImpl = (...a) => fetch(...a) }) => {
   // ---- GitHub, through the user's own `gh` login. Reading is free; changing anything public waits for the user's "yes". ----
   const GH = ['/opt/homebrew/bin/gh', '/usr/local/bin/gh'].find((p) => fs.existsSync(p)) || 'gh'; // autostart has a bare PATH
@@ -530,6 +562,56 @@ end run`, q).catch(() => '');
         let n = 0;
         for (const [id, t] of timers) if (q === 'all' || t.name.toLowerCase().includes(q)) { clearTimeout(t.handle); timers.delete(id); n++; }
         return n ? `Cancelled ${n} timer${n > 1 ? 's' : ''}.` : 'No timer matched.';
+      },
+    },
+    convert_units: {
+      group: 'everyday', readOnly: true,
+      def: fn('convert_units', 'Convert a measurement. ALWAYS use this for any unit conversion, never work one out yourself. Weight ounces are oz, liquid ounces fl_oz.',
+        { amount: { type: 'number' }, from: { type: 'string', enum: UNIT_NAMES }, to: { type: 'string', enum: UNIT_NAMES } }, ['amount', 'from', 'to']),
+      run: async ({ amount, from, to }) => {
+        if (!Number.isFinite(Number(amount))) throw new Error('How much?');
+        return `${number(Number(amount))} ${from} is ${number(convertUnits(Number(amount), from, to))} ${to}.`.replace(/_/g, ' ');
+      },
+    },
+    convert_currency: {
+      group: 'everyday', readOnly: true,
+      def: fn('convert_currency', 'Convert money between currencies at today\'s reference rate. ALWAYS use this: never guess a rate. Currencies are 3-letter codes (USD, INR, EUR, AED).',
+        { amount: { type: 'number' }, from: { type: 'string' }, to: { type: 'string' } }, ['amount', 'from', 'to']),
+      run: async ({ amount, from, to }) => {
+        const [a, b] = [from, to].map((c) => String(c || '').trim().toUpperCase());
+        if (![a, b].every((c) => /^[A-Z]{3}$/.test(c))) throw new Error('Currencies are 3-letter codes, such as USD and INR.');
+        if (!Number.isFinite(Number(amount))) throw new Error('How much?');
+        if (a === b) return `${number(Number(amount))} ${a} is the same in ${b}.`;
+        // Frankfurter: free, open source, no key. Only the two codes are sent, never the amount.
+        const res = await fetchImpl(`https://api.frankfurter.dev/v2/rates?base=${a}&quotes=${b}`, { signal: AbortSignal.timeout(10000) });
+        const got = res.ok ? (await res.json())[0] : null;
+        if (!got?.rate) throw new Error(`I have no exchange rate from ${a} to ${b}.`);
+        const total = (Number(amount) * got.rate).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+        return `${number(Number(amount))} ${a} is about ${total} ${b} (rate ${number(got.rate)} on ${got.date}).`;
+      },
+    },
+    define: {
+      group: 'everyday', readOnly: true,
+      def: fn('define', 'Look up what a word or phrase means in the Mac\'s Dictionary ("what does ubiquitous mean"). Only for a word the user says, never for "this" or "that": those are about the screen.', { word: { type: 'string' } }, ['word']),
+      run: async ({ word }) => {
+        const w = String(word || '').trim();
+        if (!w) throw new Error('Which word?');
+        const text = readable(await run('osascript', ['-l', 'JavaScript', '-e', LOOK_UP, '--', w]));
+        if (!text) throw new Error(`"${w}" is not in the Mac's dictionary.`);
+        return text.slice(0, 600);
+      },
+    },
+    get_directions: {
+      group: 'everyday',
+      def: fn('get_directions', 'Show directions in Apple Maps. "from" only when the user names a starting place (otherwise it starts where the Mac is).',
+        { to: { type: 'string' }, from: { type: 'string' }, mode: { type: 'string', enum: ['drive', 'walk', 'transit'] } }, ['to']),
+      run: async ({ to, from, mode }) => {
+        const dest = String(to || '').trim();
+        if (!dest) throw new Error('Where to?');
+        const how = { drive: 'd', walk: 'w', transit: 'r' }[mode];
+        await run('open', [`maps://?daddr=${encodeURIComponent(dest)}${from ? `&saddr=${encodeURIComponent(from)}` : ''}${how ? `&dirflg=${how}` : ''}`]);
+        await run('osascript', ['-e', 'tell application "Maps" to activate']); // `open` alone can leave it behind the app in front (seen with Stage Manager)
+        return `Directions to ${dest} are open in Maps.`;
       },
     },
     calculate: {

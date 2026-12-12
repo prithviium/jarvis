@@ -60,6 +60,9 @@ async function route(raw, ctx = {}) {
     return app ? { tool: 'open_app', args: { name: app } } : null;
   }
 
+  // A word's meaning, from the Mac's own dictionary (works offline). "What does this mean" is about the screen, so not these.
+  if ((m = t.match(/^(?:define|(?:what(?:'s| is)\s+the\s+)?meaning\s+of)\s+([a-z-]+)$|^what\s+does\s+([a-z-]+)\s+mean$/)) && !/^(?:it|this|that|he|she|they)$/.test(m[1] || m[2])) return { tool: 'define', args: { word: m[1] || m[2] } };
+
   // Volume.
   if ((m = t.match(/^(?:set\s+)?(?:the\s+)?volume\s+(?:to|at)\s+(\d{1,3})(?:\s*%|\s*percent)?$/) || t.match(/^(\d{1,3})\s*(?:%|percent)\s+volume$/))) return { tool: 'set_volume', args: { level: Math.min(100, Number(m[1])) } };
   if (/^(?:volume\s+up|turn\s+(?:it\s+|the\s+volume\s+)?up|louder|increase\s+(?:the\s+)?volume|volume\s+badhao)$/.test(t)) return { tool: 'set_volume', args: { change: 12 } };
