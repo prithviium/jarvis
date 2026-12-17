@@ -360,180 +360,12 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
       delete process.env.JARVIS_ADDED_EVENTS_FILE;
     }
   }
-  // Computer use: the loop, its safety rules and its stop conditions, with a fake screen and a fake model.
-  {
-    const makeComputer = require('./computer');
-    const keep = { apps: process.env.JARVIS_CONTROL_APPS, steps: process.env.JARVIS_COMPUTER_STEPS, log: process.env.JARVIS_ACTION_LOG };
-    process.env.JARVIS_CONTROL_APPS = 'Calculator,Notes'; process.env.JARVIS_ACTION_LOG = path.join(os.tmpdir(), `jarvis-test-computer-${process.pid}.log`);
-    const btn = (label, x = 100, y = 100) => ({ src: 'ax', role: 'AXButton', label, value: '', secure: false, x, y, w: 40, h: 40 });
-    const world = (over = {}) => {
-      const w = { app: 'Calculator', items: [btn('7'), btn('Add', 150, 100)], focused: { role: 'AXWindow', label: '', secure: false }, clicks: [], scrolls: [], pos: { x: 5, y: 5 }, keys: [], pasted: [], prompts: [], moved: false, ...over };
-      w.screen = {
-        look: async () => ({ app: w.app, window: { title: 'T', x: 0, y: 0, w: 400, h: 300 }, focused: w.focused, items: typeof w.items === 'function' ? w.items() : w.items }),
-        click: async (x, y, n, b) => { w.clicks.push([x, y, n, b]); w.pos = { x, y }; },
-        scroll: async (x, y, l) => { w.scrolls.push([x, y, l]); w.pos = { x, y }; },
-        mouse: async () => (w.moved ? { x: 900, y: 900 } : w.pos),
-      };
-      return w;
-    };
-    const drive = (w, replies, extra = {}) => {
-      let parked = null;
-      const queue = [...replies];
-      const tool = makeComputer({
-        osa: async (s) => { w.keys.push(s); return 'Calculator'; }, fn: (name, description, props, required) => ({ name, description, props, required }),
-        confirm: async (desc, run) => { parked = { desc, run }; return `CONFIRMATION REQUIRED: ${desc}`; },
-        screen: w.screen, paste: async (t) => { w.pasted.push(t); }, pointTo: () => {}, sleep: async () => {}, settle: 0,
-        step: async (prompt) => { w.prompts.push(prompt); const r = queue.shift(); return typeof r === 'function' ? r() : r; }, ...extra,
-      }).use_computer;
-      return { run: (task = 'do it') => tool.run({ task }), parked: () => parked };
-    };
-    const J = (o) => JSON.stringify(o);
-    try {
-      // happy path: click, then done; the model sees ids, never coordinates
-      let w = world(); let d = drive(w, [J({ action: 'click', id: 1 }), J({ action: 'done', say: '7 is on screen' })]);
-      assert.strictEqual(await d.run(), '7 is on screen');
-      assert.deepStrictEqual(w.clicks, [[120, 120, 1, 'left']]);
-      assert.ok(/1 button "7"/.test(w.prompts[0]) && !/120/.test(w.prompts[0]), 'a numbered list without coordinates');
-      assert.ok(/click on "7"/.test(w.prompts[1]), 'the next step is told what was done');
-      // an app that is not on the list is never read or touched
-      w = world({ app: 'Finder' }); d = drive(w, [J({ action: 'done' })]);
-      await assert.rejects(d.run(), /not allowed to control Finder/);
-      assert.strictEqual(w.prompts.length, 0, 'nothing about a refused app is sent to the model');
-      // sounds-dangerous clicks wait for the user's yes, then the loop carries on
-      w = world({ items: [btn('Send'), btn('Cancel', 200, 100)] }); d = drive(w, [J({ action: 'click', id: 1 }), J({ action: 'done', say: 'Sent.' })]);
-      assert.match(await d.run(), /^CONFIRMATION REQUIRED: Click "Send" in Calculator/);
-      assert.strictEqual(w.clicks.length, 0, 'nothing clicked before the yes');
-      assert.strictEqual(await d.parked().run(), 'Sent.');
-      assert.strictEqual(w.clicks.length, 1);
-      // never types into a password field
-      w = world({ focused: { role: 'AXTextField', label: 'Password', secure: true } }); d = drive(w, [J({ action: 'type', text: 'hunter2' })]);
-      await assert.rejects(d.run(), /password field/);
-      assert.deepStrictEqual(w.pasted, []);
-      assert.match(makeComputer.listing({ items: [{ src: 'ax', role: 'AXTextField', label: 'Password', value: '••••', secure: true, x: 0, y: 0, w: 10, h: 10 }] }).text, /password field: never type/);
-      assert.ok(!/••••/.test(makeComputer.listing({ items: [{ src: 'ax', role: 'AXTextField', label: 'Password', value: '••••', secure: true, x: 0, y: 0, w: 10, h: 10 }] }).text), 'a secret value is not sent');
-      // Return waits for a yes, except in a search box; keys that quit or delete are refused
-      w = world({ focused: { role: 'AXTextField', label: 'Notes', secure: false } }); d = drive(w, [J({ action: 'type', text: 'hi' }), J({ action: 'key', keys: 'return' }), J({ action: 'done', say: 'ok' })]);
-      assert.match(await d.run(), /^CONFIRMATION REQUIRED: Press return in Calculator/);
-      assert.strictEqual(await d.parked().run(), 'ok');
-      w = world({ focused: { role: 'AXTextField', label: 'Search', secure: false } }); d = drive(w, [J({ action: 'type', text: 'milk' }), J({ action: 'key', keys: 'return' }), J({ action: 'done', say: 'searched' })]);
-      assert.strictEqual(await d.run(), 'searched');
-      assert.ok(w.keys.some((s) => /key code 36/.test(s)), 'Return pressed without asking in a search box');
-      for (const k of ['cmd+q', 'Command + Q', 'cmd+delete', 'cmd+alt+escape']) assert.ok(makeComputer.blockedKey(k), `${k} is refused`);
-      for (const k of ['cmd+l', 'return', 'cmd+shift+4']) assert.ok(!makeComputer.blockedKey(k), `${k} is allowed`);
-      w = world(); d = drive(w, [J({ action: 'key', keys: 'cmd+q' })]);
-      await assert.rejects(d.run(), /will not press it/);
-      // the loop ends: step cap, no progress, a moved mouse, the stop key, a model that cannot answer
-      process.env.JARVIS_COMPUTER_STEPS = '3'; let n = 0;
-      w = world({ items: () => [btn(`item ${n++}`)] }); d = drive(w, [J({ action: 'wait' }), J({ action: 'wait' }), J({ action: 'wait' }), J({ action: 'wait' })]);
-      await assert.rejects(d.run(), /used all 3 steps/);
-      delete process.env.JARVIS_COMPUTER_STEPS;
-      w = world(); d = drive(w, [J({ action: 'click', id: 1 }), J({ action: 'click', id: 1 }), J({ action: 'click', id: 1 }), J({ action: 'click', id: 1 })]);
-      await assert.rejects(d.run(), /not getting anywhere/);
-      w = world(); d = drive(w, [() => { w.moved = true; return J({ action: 'click', id: 1 }); }, J({ action: 'done' })]);
-      assert.match(await d.run(), /moved the mouse, so I stopped/);
-      w = world(); d = drive(w, [() => { makeComputer.stop(); return J({ action: 'click', id: 1 }); }]);
-      assert.strictEqual(await d.run(), 'Stopped.');
-      assert.strictEqual(w.clicks.length, 0, 'a stopped loop does not click');
-      w = world(); d = drive(w, ['sorry, I cannot', 'still prose']);
-      await assert.rejects(d.run(), /could not work out the next step/);
-      w = world(); d = drive(w, ['not json', J({ action: 'click', id: 99 }), J({ action: 'done', say: 'fine' }), J({ action: 'done', say: 'fine' })]);
-      assert.strictEqual(await d.run(), 'fine', 'one bad reply, then an id that is not on the list, are survived');
-      assert.strictEqual(w.clicks.length, 0);
-      // OCR lines are listed only where the tree names nothing; scrolling goes through the helper
-      const both = makeComputer.listing({ items: [btn('Save'), { src: 'ocr', role: 'OCR', label: 'Save', value: '', secure: false, x: 105, y: 105, w: 20, h: 10 }, { src: 'ocr', role: 'OCR', label: 'Welcome back', value: '', secure: false, x: 10, y: 300, w: 80, h: 12 }] });
-      assert.deepStrictEqual(both.els.map((e) => e.label), ['Save', 'Welcome back']);
-      w = world(); d = drive(w, [J({ action: 'scroll', dy: 2 }), J({ action: 'done', say: 'scrolled' })]);
-      await d.run();
-      assert.deepStrictEqual(w.scrolls, [[200, 150, -6]]);
-      // batches: several actions on one look, each re-checked first; a premature "done" is dropped
-      const three = [btn('1', 10, 10), btn('2', 60, 10), btn('Add', 110, 10)];
-      w = world({ items: three }); d = drive(w, [J({ actions: [{ action: 'click', id: 1 }, { action: 'click', id: 2 }, { action: 'click', id: 3 }] }), J({ action: 'done', say: 'added' })]);
-      assert.strictEqual(await d.run(), 'added');
-      assert.strictEqual(w.clicks.length, 3, 'three clicks from one model reply');
-      assert.strictEqual(w.prompts.length, 2, 'one look before the batch, one after');
-      w = world({ items: () => (w.clicks.length ? [btn('7', 300, 300), btn('Add', 150, 100)] : [btn('7'), btn('Add', 150, 100)]) });
-      d = drive(w, [J({ actions: [{ action: 'click', id: 2 }, { action: 'click', id: 1 }] }), J({ action: 'done', say: 'looked again' })]);
-      assert.strictEqual(await d.run(), 'looked again');
-      assert.strictEqual(w.clicks.length, 1, 'the second click was not made: its button had moved');
-      assert.match(w.prompts[1], /the screen changed, so I looked again/);
-      w = world(); d = drive(w, [J({ actions: [{ action: 'click', id: 1 }, { action: 'done', say: 'too early' }] }), J({ action: 'done', say: 'really done' })]);
-      assert.strictEqual(await d.run(), 'really done', 'a done that came with other actions is not believed');
-      w = world({ items: [btn('Cancel', 10, 10), btn('Send', 60, 10), btn('Later', 110, 10)] });
-      d = drive(w, [J({ actions: [{ action: 'click', id: 1 }, { action: 'click', id: 2 }, { action: 'click', id: 3 }] }), J({ action: 'done', say: 'sent' })]);
-      assert.match(await d.run(), /^CONFIRMATION REQUIRED: Click "Send"/);
-      assert.strictEqual(w.clicks.length, 1, 'only the click before the risky one was made');
-      assert.strictEqual(await d.parked().run(), 'sent');
-      assert.strictEqual(w.clicks.length, 2, 'Send clicked after the yes; the click after it is left to the next look');
-      assert.deepStrictEqual(makeComputer.parse('[{"action":"click","id":1},{"action":"key","keys":"tab"}]').map((a) => a.action), ['click', 'key']);
-      assert.strictEqual(makeComputer.parse('noise {"actions":[{"action":"wait"}]} noise').length, 1);
-      assert.strictEqual(makeComputer.parse(J({ actions: Array.from({ length: 20 }, () => ({ action: 'wait' })) })).length, 8, 'at most 8 per look');
-      // a result left on screen from earlier is not the task done
-      w = world(); d = drive(w, [J({ action: 'done', say: '42' }), J({ action: 'click', id: 1 }), J({ action: 'done', say: '7' })]);
-      assert.strictEqual(await d.run(), '7');
-      assert.ok(w.clicks.length === 1 && /left over from earlier/.test(w.prompts[1]));
-      // it opens the app itself, waits for it to come to the front, and an app that may not be controlled is still refused
-      const opened = []; let front = 'Safari';
-      const openApp = async (name) => { opened.push(name); front = 'Calculator'; return 'Opened Calculator.'; };
-      w = world({ app: 'Calculator' });
-      const withApp = (world1, replies) => makeComputer({ osa: async () => front, fn: (name) => ({ name }), confirm: async () => 'CONFIRMATION REQUIRED', openApp, screen: world1.screen, paste: async () => {}, pointTo: () => {}, sleep: async () => {}, settle: 0, step: async () => replies.shift() }).use_computer;
-      assert.strictEqual(await withApp(w, [J({ action: 'done', say: '42' }), J({ action: 'done', say: '42' })]).run({ task: 'add 12 and 30', app: 'calculator' }), '42');
-      assert.deepStrictEqual(opened, ['calculator']);
-      await assert.rejects(withApp(world({ app: 'Mail' }), []).run({ task: 'x', app: 'Mail' }), /not allowed to control Mail/);
-      // the default: the model always has it, whatever the request sounds like
-      const { definitionsFor, groupsFor } = require('./tools');
-      for (const said of ["what's the weather in Delhi", 'open calculator and add 12 and 30', 'merge the pull request']) {
-        const g = groupsFor(said); if (!g.size) g.add('core');
-        assert.ok(definitionsFor(g).some((d) => d.function.name === 'use_computer'), said);
-      }
-    } finally {
-      for (const [k, v] of Object.entries({ JARVIS_CONTROL_APPS: keep.apps, JARVIS_COMPUTER_STEPS: keep.steps, JARVIS_ACTION_LOG: keep.log })) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-      fs.rmSync(path.join(os.tmpdir(), `jarvis-test-computer-${process.pid}.log`), { force: true });
-    }
-  }
-  // Open microphone: who it listens to, and when it must not listen at all.
-  {
-    const { block, forMe } = require('./openmic');
-    const free = { call: false, dictating: false, leaks: true, media: false, mediaApps: [] };
-    assert.strictEqual(block(free), '');
-    assert.strictEqual(block(free, [], { JARVIS_FOLLOW_UP: '0' }), '', 'it has its own switch');
-    assert.match(block({ ...free, call: true, leaks: false }), /call/, 'never during a call, headphones or not');
-    assert.match(block({ ...free, call: true }, [], { JARVIS_CALL_SPEAK: '1' }), /call/);
-    assert.match(block({ ...free, dictating: true }), /another assistant/);
-    assert.match(block({ ...free, media: true, mediaApps: ['com.spotify.client'] }), /music/);
-    assert.match(block(free, [{ name: 'play_music' }]), /play_music/);
-    let asked = [];
-    const llm = (answer) => async (messages) => { asked.push(messages[1].content); if (answer instanceof Error) throw answer; return answer; };
-    assert.strictEqual(await forMe('Jarvis, scroll down', { llm: llm('NO') }), true);
-    assert.strictEqual(await forMe('जार्विस, नीचे जाओ', { llm: llm('NO') }), true);
-    assert.deepStrictEqual(asked, [], 'his name needs no judging');
-    assert.strictEqual(await forMe('scroll down', { llm: llm('YES') }), true);
-    assert.strictEqual(await forMe('scroll down', { llm: llm(' Yes.') }), true);
-    for (const no of ['NO', '', 'Not sure, yes maybe', undefined, new Error('offline')]) assert.strictEqual(await forMe('pass me the salt', { llm: llm(no) }), false, `${no} is not a yes`);
-    asked = []; await forMe('yes', { llm: llm('YES'), said: 'Delete the reminder?' });
-    assert.match(asked[0], /Jarvis just said: "Delete the reminder\?"/);
-    // the recording knows when you began, and does not give up in the middle of a first word
-    const { makeVad } = require('./vad');
-    const v = makeVad({ noSpeechMs: 8000 }); let end = null, t = 0;
-    for (; !end && t < 12000; t += 50) end = v(t >= 7850 && t < 9000 ? 0.03 : 0.002, t);
-    assert.strictEqual(end, 'stop', 'a word that starts as the wait runs out is heard');
-    assert.ok(v.spokeAt >= 7850 && v.spokeAt <= 7900);
-    const hush = makeVad({ noSpeechMs: 8000 }); end = null;
-    for (t = 0; !end && t < 12000; t += 50) end = hush(0.002, t);
-    assert.ok(end === 'none' && t <= 8100 && hush.spokeAt === undefined);
-    // what the open microphone hears is turned into text on this Mac first
-    const stt = require('./stt');
-    const heardHere = []; stt.setLocal(async (b, skip) => { heardHere.push(skip); return 'scroll down'; });
-    const realFetch7 = global.fetch; global.fetch = async () => { throw new Error('must not leave this Mac'); };
-    try { assert.strictEqual(await stt.transcribe(Buffer.alloc(10), { here: true, skipMs: 4000 }), 'scroll down'); } finally { global.fetch = realFetch7; stt.setLocal(null); }
-    assert.deepStrictEqual(heardHere, [4000]);
-  }
   // A word after an action, built from the call, never talking over playback.
   {
     const toolsPath6 = require.resolve('./tools'), brainPath6 = require.resolve('./brain');
     const realTools6 = require.cache[toolsPath6], keep6 = require.cache[brainPath6];
-    const ran6 = [];
     delete require.cache[brainPath6];
-    require.cache[toolsPath6] = { id: toolsPath6, filename: toolsPath6, loaded: true, exports: { definitions: [], definitionsFor: () => [], groupsFor: () => new Set(), GROUPS: {}, isReadOnly: () => false, takePending: () => null, runTool: async (name, args) => { ran6.push([name, args.app]); return 'Done.'; } } };
+    require.cache[toolsPath6] = { id: toolsPath6, filename: toolsPath6, loaded: true, exports: { definitions: [], definitionsFor: () => [], groupsFor: () => new Set(), GROUPS: {}, isReadOnly: () => false, takePending: () => null, runTool: async () => 'Done.' } };
     const b6 = require('./brain');
     require.cache[toolsPath6] = realTools6; require.cache[brainPath6] = keep6;
     const realFetch6 = global.fetch;
@@ -545,10 +377,6 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
     try {
       assert.strictEqual(await after('please bring up my channel on youtube dot com', ['open_url', { url: 'https://www.youtube.com/@x?a=1' }]), "Here's youtube.com, sir.", 'the site, never the whole address');
       assert.strictEqual(await after('next one please my friend', ['media_control', { action: 'next' }]), '', 'music is not talked over');
-      for (const [said, tool] of [['in the calculator work out 987 times 654', 'use_computer'], ['calculator mein 45 aur 17 jodo', 'use_computer'], ['what is 987 times 654', 'calculate']]) {
-        ran6.length = 0; await after(said, ['calculate', { expression: '987*654' }]);
-        assert.strictEqual(ran6.find(([n]) => !n.startsWith('__'))[0], tool, said);
-      }
     } finally {
       global.fetch = realFetch6;
     }

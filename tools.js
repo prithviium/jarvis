@@ -600,7 +600,6 @@ Object.assign(tools, control.tools, require('./memory').tools(fn), require('./ex
 Object.assign(tools, require('./youtube')({ fn, browser }));
 Object.assign(tools, require('./notes')({ run, fn }));
 Object.assign(tools, require('./mac')({ run, osa, fn, confirm: control.confirm }));
-Object.assign(tools, require('./computer')({ osa, fn, confirm: control.confirm, openApp: (name) => tools.open_app.run({ name }) }));
 
 // Air quality. With a free WAQI token (https://aqicn.org/data-platform/token/, JARVIS_WAQI_TOKEN in .env) it reads real
 // monitoring stations, which is what people quote for Delhi. Without one it uses Open-Meteo's free satellite/model estimate,
@@ -715,7 +714,7 @@ const groupsFor = (text) => {
 };
 const ALWAYS = new Set(['open_app', 'open_url']); // cheap and needed by almost any kind of request
 // Tool descriptions are most of each request's tokens, and Groq's free tier allows 8000 a minute: send only what the request needs.
-const definitionsFor = (groups) => Object.entries(tools).filter(([name, t]) => !t.hidden && (t.group === 'computer' || (t.group ? groups.has(t.group) : groups.has('core') || ALWAYS.has(name)))).map(([, t]) => t.def);
+const definitionsFor = (groups) => Object.entries(tools).filter(([name, t]) => !t.hidden && (t.group ? groups.has(t.group) : groups.has('core') || ALWAYS.has(name))).map(([, t]) => t.def);
 const isReadOnly = (name) => !!tools[name]?.readOnly;
 
 const definitions = Object.values(tools).filter((t) => !t.hidden).map((t) => t.def);
@@ -730,4 +729,4 @@ async function runTool(name, args) {
   }
 }
 
-module.exports = { pickAdded, durationWords, startMeetingNotices, calendarUp, dueNotices, keepReminder, localTime, pickShortcut, RISKY_SHORTCUT, browser, definitions, definitionsFor, groupsFor, GROUPS, isReadOnly, runTool, stopComputer: require('./computer').stop, takePending: control.takePending, confirm: control.confirm, events };
+module.exports = { pickAdded, durationWords, startMeetingNotices, calendarUp, dueNotices, keepReminder, localTime, pickShortcut, RISKY_SHORTCUT, browser, definitions, definitionsFor, groupsFor, GROUPS, isReadOnly, runTool, takePending: control.takePending, confirm: control.confirm, events };
