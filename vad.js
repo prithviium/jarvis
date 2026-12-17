@@ -8,18 +8,19 @@ function makeVad({ graceMs = 600, quietMs = 1000, noSpeechMs = 7000, maxMs = 300
   let loudMs = 0;
   let lastLoud = 0;
   let prev = 0;
-  return (rms, t) => {
+  const vad = (rms, t) => {
     const dt = t - prev;
     prev = t;
     floor = Math.min(rms, floor * 1.003 + 0.0001);
     voice = Math.max(voice * 0.995, rms > Math.max(minLevel, floor * 3) ? rms : 0);
     const spoke = loudMs >= 250; // a click or a cough is shorter than that
     const bar = Math.max(minLevel, floor * 3, spoke ? voice * 0.25 : 0);
-    if (t >= graceMs && rms > bar) { loudMs += dt; lastLoud = t; } // the start cue sound is ignored during the grace time
+    if (t >= graceMs && rms > bar) { loudMs += dt; lastLoud = t; vad.spokeAt ??= t; } // the start cue sound is ignored during the grace time
     if (loudMs >= 250 && t - lastLoud >= quietMs) return 'stop';
-    if (loudMs < 250 && t >= noSpeechMs) return 'none';
+    if (loudMs < 250 && t >= noSpeechMs && !(loudMs > 0 && t - lastLoud < 300)) return 'none'; // not in the middle of a first word
     if (t >= maxMs) return loudMs >= 250 ? 'stop' : 'none';
     return null;
   };
+  return vad;
 }
 if (typeof module !== 'undefined') module.exports = { makeVad };

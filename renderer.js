@@ -5,7 +5,7 @@ const SIZE = 76; // keep in sync with --size in style.css
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 let rec = null;
-let recMode = 'ask'; // 'ask' = talk to JARVIS, 'dictate' = type what I say
+let recMode = 'ask'; // 'ask' = talk to JARVIS, 'dictate' = type what I say, 'open' = the open microphone, waiting for anything said
 let starting = false; // true while waiting for mic permission
 let state = 'idle';
 
@@ -43,13 +43,14 @@ function watchSilence(stream, done, noSpeechMs) {
     analyser.getFloatTimeDomainData(samples);
     const rms = Math.sqrt(samples.reduce((sum, x) => sum + x * x, 0) / samples.length);
     const verdict = vad(rms, performance.now() - t0);
-    if (verdict) done(verdict);
+    if (verdict) done(verdict, vad.spokeAt || 0);
   }, 50);
   return () => { clearInterval(timer); ctx.close(); };
 }
 
 // waitMs: how long to wait for you to start talking (a follow-up waits longer than vad.js's default).
 async function toggle(mode = 'ask', waitMs) {
+  if (rec && recMode === 'open') return mode !== 'open' && dropOpen(() => toggle(mode, waitMs)); // the hotkey or the name: start a fresh recording
   if (rec) return rec.stop();
   if (starting) return; // a second press during the permission wait would orphan a recording and leave the mic on
   starting = true;
@@ -61,30 +62,46 @@ async function toggle(mode = 'ask', waitMs) {
     window.jarvis.problem('microphone');
     return show('idle');
   }
-  window.jarvis.listenStarted();
+  const open = mode === 'open';
+  if (open && (!micOpen || state !== 'idle')) { starting = false; return; } // changed while the microphone was starting
+  if (!open) window.jarvis.listenStarted(); // an open microphone interrupts nothing until you have said something to Jarvis
   recMode = mode;
   const chunks = [];
-  let cancelled = false;
+  let cancelled = false, skipMs = 0;
   rec = new MediaRecorder(stream, { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 96000 }); // more bits than the default: clearer consonants
   rec.ondataavailable = (e) => chunks.push(e.data);
   // Talking to JARVIS ends by itself when you stop talking (you can still press the hotkey to end it sooner). Dictation waits for you.
   const startedAt = performance.now();
   let endedBy = 'hotkey';
-  const stopWatching = mode === 'ask'
-    ? watchSilence(stream, (why) => { cancelled = why === 'none'; endedBy = why === 'none' ? 'no speech heard' : 'you went quiet'; rec?.stop(); }, waitMs)
+  const stopWatching = mode !== 'dictate'
+    ? watchSilence(stream, (why, spokeAt) => { skipMs = Math.max(0, Math.round(spokeAt - 700)); cancelled = why === 'none'; endedBy = why === 'none' ? 'no speech heard' : 'you went quiet'; rec?.stop(); }, waitMs)
     : () => {};
   rec.onstop = async () => {
     stopWatching();
     if (stream !== warm) stream.getTracks().forEach((t) => t.stop()); // release the mic (and the menu-bar dot), unless the wake word keeps it open
+    const dropped = rec.dropped;
     rec = null;
+    if (open) {
+      // Listen on at once, then hand over what was said. Silence is thrown away here and never leaves the page.
+      if (dropped) dropped(); else openLoop();
+      if (!cancelled && !dropped) window.jarvis.sendAudio(await new Blob(chunks, { type: 'audio/webm' }).arrayBuffer(), 'open', skipMs);
+      return;
+    }
     window.jarvis.log(`recording ended after ${((performance.now() - startedAt) / 1000).toFixed(1)} s (${endedBy})`);
     if (cancelled) { show('idle'); return window.jarvis.listenEnd(); } // nobody said anything: do nothing
     window.jarvis.sendAudio(await new Blob(chunks, { type: 'audio/webm' }).arrayBuffer(), recMode);
   };
   rec.start();
   starting = false;
-  show(recMode === 'dictate' ? 'dictating' : 'listening');
+  if (!open) show(recMode === 'dictate' ? 'dictating' : 'listening');
 }
+
+// The open microphone: while Jarvis is idle, one recording after another. main.js says when it may be on (not during a call or loud music).
+let micOpen = false;
+const openLoop = () => { if (micOpen && state === 'idle' && !rec && !starting) toggle('open', 8000); };
+const dropOpen = (then = () => {}) => { if (rec && recMode === 'open' && !rec.dropped) { rec.dropped = then; rec.stop(); } };
+window.jarvis.onOpenMic((on) => { micOpen = on; buddy.toggleAttribute('data-open', on); if (on) openLoop(); else dropOpen(); });
+setInterval(openLoop, 1000); // whatever ended the last recording, carry on
 
 window.jarvis.onToggle(toggle);
 window.jarvis.onDictate(toggle);
@@ -92,10 +109,13 @@ window.jarvis.onConfig((c) => { quietMs = c.quietMs; wakeOn = c.wake; captionsOn
 // Someone said the name: react and start listening, unless busy. While speaking it means "stop, listen to me" (barge-in;
 // main only lets the name through while speaking when that is on).
 window.jarvis.onWake(() => {
+  if (rec && recMode === 'open') return poke(); // already being recorded, name and all
   if ((state === 'idle' || state === 'speaking') && !rec && !starting) { poke(); toggle('ask'); } else window.jarvis.log(`name heard but ignored (state=${state}, recording=${!!rec}, starting=${starting})`);
 });
 window.jarvis.onState(({ state: s, followUp }) => {
   show(s);
+  if (s !== 'idle') dropOpen(); // Jarvis is busy or talking: he must not hear himself
+  if (micOpen) return openLoop();
   // Jarvis just answered: keep listening for the next thing without needing the name. Saying nothing ends it quietly.
   if (followUp) setTimeout(() => { if (state === 'idle' && !rec && !starting) { window.jarvis.log(`listening for a follow-up (${followUp / 1000} s)`); toggle('ask', followUp); } }, 250);
 });

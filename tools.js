@@ -600,7 +600,7 @@ Object.assign(tools, control.tools, require('./memory').tools(fn), require('./ex
 Object.assign(tools, require('./youtube')({ fn, browser }));
 Object.assign(tools, require('./notes')({ run, fn }));
 Object.assign(tools, require('./mac')({ run, osa, fn, confirm: control.confirm }));
-Object.assign(tools, require('./computer')({ osa, fn, confirm: control.confirm }));
+Object.assign(tools, require('./computer')({ osa, fn, confirm: control.confirm, openApp: (name) => tools.open_app.run({ name }) }));
 
 // Air quality. With a free WAQI token (https://aqicn.org/data-platform/token/, JARVIS_WAQI_TOKEN in .env) it reads real
 // monitoring stations, which is what people quote for Delhi. Without one it uses Open-Meteo's free satellite/model estimate,
@@ -704,20 +704,18 @@ const GROUPS = {
   media: /music|song|\bplay|pause|resume|\bskip|next track|previous|\btrack|spotify|playing|album|artist|playlist|gaana|gana|youtube|channel|\bvideos?\b|\bwatch|shorts|\b(first|second|third|fourth|fifth)\b/i,
   web: /\bpage\b|article|website|\bsite\b|\blink\b|summar|search|look up|google|price|cost|latest|internet|online|review|how (do|to|can)|\bvs\b|compare/i,
   system: /\bquit\b|\bclose\b|screen ?shot|screen ?grab|wi-?fi|\bbright|\bdim\b|dimmer|darker|restart|reboot|shut ?down|\bsleep\b|\bwindows?\b|left half|right half|(on|to) the (left|right|top|bottom)\b|\bcorner\b|\bcent(er|re) (it|this|the)\b|side by side|maximi[sz]e|full ?screen|\bsnap\b|arrange|battery|charge|disk|storage|space|uptime|dark mode|light mode|timer|alarm|remind me in|minutes?\b|seconds?\b|calculat|percent|\bplus\b|\bminus\b|\btimes\b|divided|\d\s*[-+*/x%^]\s*\d|\d\s*%|how much is|square root|memory|ram\b/i,
-  // Acting inside an app by looking at it (use_computer). Brings the everyday tools along: "click send on the 3 reminders" still needs its own.
-  computer: /\bclicks?\b|\bscroll|(on|in) (my|the|this) (screen|window|app)|use my (mac|computer)|take control|operate|figure (it )?out|fill (in|out)|\btoggle\b/i,
   // Conversions, meanings and directions. A group of their own so they bring the everyday tools along (see groupsFor).
   everyday: /convert|currenc|exchange rate|rupees?|dollars?|euros?|dirhams?|\byen\b|\bpounds?\b|\bmiles?\b|kilomet|\bkms?\b|\bfeet\b|inch(es)?\b|\bkg\b|kilos?\b|\bgrams?\b|ounces?|celsius|fahrenheit|lit(re|er)s?\b|gallons?|\bacres?\b|\bmean(s|ing)?\b|\bdefine\b|definition|matlab|directions?\b|navigate|\broute\b|how (do|can) i get|take me to|rasta|rupa?y[ea]|rupiya/i,
 };
 const groupsFor = (text) => {
   const groups = new Set(Object.keys(GROUPS).filter((g) => GROUPS[g].test(text)));
   // Its words turn up in other requests ("remind me to pay 500 rupees", "what does this mean"), which still need their own tools.
-  if (groups.has('everyday') || groups.has('computer')) groups.add('core');
+  if (groups.has('everyday')) groups.add('core');
   return groups;
 };
 const ALWAYS = new Set(['open_app', 'open_url']); // cheap and needed by almost any kind of request
 // Tool descriptions are most of each request's tokens, and Groq's free tier allows 8000 a minute: send only what the request needs.
-const definitionsFor = (groups) => Object.entries(tools).filter(([name, t]) => !t.hidden && (t.group ? groups.has(t.group) : groups.has('core') || ALWAYS.has(name))).map(([, t]) => t.def);
+const definitionsFor = (groups) => Object.entries(tools).filter(([name, t]) => !t.hidden && (t.group === 'computer' || (t.group ? groups.has(t.group) : groups.has('core') || ALWAYS.has(name)))).map(([, t]) => t.def);
 const isReadOnly = (name) => !!tools[name]?.readOnly;
 
 const definitions = Object.values(tools).filter((t) => !t.hidden).map((t) => t.def);

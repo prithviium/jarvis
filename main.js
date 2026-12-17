@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, globalShortcut, ipcMain, screen, session, systemPreferences } = require('electron');
+const { app, BrowserWindow, Menu, globalShortcut, ipcMain, screen, session, systemPreferences, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
@@ -8,7 +8,8 @@ const { ensure, ensureApp } = require('./helpers');
 const { transcribe, setLocal, lastEngine } = require('./stt');
 const measure = require('./measure');
 const offline = require('./localstt')({ send: (line) => wakeSend(line) });
-const { ask, cancel, warmLocal } = require('./brain');
+const { ask, cancel, warmLocal, oneWord } = require('./brain');
+const openmic = require('./openmic');
 const { events, browser, runTool, startMeetingNotices } = require('./tools');
 const speech = require('./speak');
 const audioctx = require('./audioctx');
@@ -92,7 +93,7 @@ function startWake() {
         if (offline.onLine(line)) continue; // an offline transcript coming back
         if (line === 'wake') { console.log(`${stamp()} [wake] name heard`); win.webContents.send('wake'); }
         else if (line.startsWith('note:')) console.log(`${stamp()} [wake] ${line.slice(5).trim()}`);
-        else if (line.startsWith('heard:')) { if (process.env.JARVIS_WAKE_DEBUG === '1') console.log(`${stamp()} wake word heard: ${line.slice(6).trim()}`); }
+        else if (line.startsWith('heard:')) { if (thinking && /\b(stop|cancel)\b/.test(line)) stopNow(); if (process.env.JARVIS_WAKE_DEBUG === '1') console.log(`${stamp()} wake word heard: ${line.slice(6).trim()}`); }
         else if (line.startsWith('error:')) { console.error(line); speech.speak(PROBLEMS.wake); }
       }
     });
@@ -149,12 +150,14 @@ const oops = (e) => { console.error(e); send({ state: 'idle' }); return speech.s
 const bargeIn = () => process.env.JARVIS_BARGE_IN !== '0';
 let duckFailsafe, duckTimer;
 let busy = false; // between "started listening" and "idle again"
+let thinking = false; // working on a request: saying "stop" ends it (heard on this Mac by the wake helper)
 let turn = 0; // bumped whenever the user starts talking: an older turn must not touch the screen or the voice any more
 
 const send = (msg) => {
   if (msg.state) {
     busy = msg.state !== 'idle';
-    wakeListening(msg.state === 'idle' || (msg.state === 'speaking' && !!msg.bargeIn)); // not while JARVIS thinks: it must not hear itself
+    thinking = msg.state === 'thinking';
+    wakeListening(msg.state === 'idle' || thinking || (msg.state === 'speaking' && !!msg.bargeIn)); // not while JARVIS talks: it must not hear itself. While it thinks, only "stop" counts
   }
   return win && !win.isDestroyed() && win.webContents.send('state', msg);
 };
@@ -171,17 +174,58 @@ require('./control').setPointer((r) => {
 });
 // A conversation: after each answer (or a quiet action) Jarvis keeps listening, so you carry on without saying his name again.
 // Say nothing for JARVIS_FOLLOW_UP_SECONDS (default 10) and he goes back to waiting for his name. When not, the log says why.
+const FOLLOW_UP_MS = () => Math.round((Number(process.env.JARVIS_FOLLOW_UP_SECONDS) || 10) * 1000);
 const followUpMs = (used) => {
+  if (openMic) { // the microphone stays open anyway; for a moment, a reply to what was just said counts as meant for Jarvis
+    lastSaid.until = Date.now() + FOLLOW_UP_MS();
+    if (openmic.block({ mediaApps: [] }, used)) openPause = Date.now() + 8000; // a song was just started: the sound state lags by some seconds
+    updateOpenMic();
+    return 0;
+  }
   const why = audioctx.followUpBlock(audio.state, used);
   if (why) { console.log(`${stamp()} [follow-up] not listening on: ${why}`); return 0; }
-  return Math.round((Number(process.env.JARVIS_FOLLOW_UP_SECONDS) || 10) * 1000);
+  return FOLLOW_UP_MS();
+};
+// ---- Open microphone (openmic.js): JARVIS_OPEN_MIC=1, or the right-click menu. ----
+let openMic = process.env.JARVIS_OPEN_MIC === '1';
+let openWhy = 'off', openPause = 0, locked = false;
+const lastSaid = { text: '', until: 0 };
+function updateOpenMic() {
+  const why = !openMic ? 'off' : locked ? 'the screen is locked' : Date.now() < openPause ? 'something is about to play' : openmic.block(audio.state);
+  if (why === openWhy || !win || win.isDestroyed()) return;
+  openWhy = why;
+  console.log(`${stamp()} [open mic] ${why ? `closed: ${why}${openMic ? ` (say "${assistantName()}")` : ''}` : 'open'}`);
+  win.webContents.send('open-mic', !why);
+}
+// Asked of macOS itself: Electron's getSystemIdleState says "active" or "idle" on a locked Mac.
+const screenLocked = () => new Promise((resolve) => execFile('ioreg', ['-n', 'Root', '-d1', '-w0'], (_e, out) => resolve(/"CGSSessionScreenIsLocked"\s*=\s*Yes/.test(out || ''))));
+// A request begins: whatever Jarvis was saying or doing stops.
+const beginTurn = () => { browser.noteFront(); turn++; busy = true; speech.stop(); cancel(); wakeListening(false); };
+const stopNow = () => { console.log(`${stamp()} [app] stopped`); speech.stop(); cancel(); cue('Funk'); };
+// Something was said near the open microphone. One at a time, and dropped if a request has begun since.
+let openQueue = Promise.resolve();
+const handleOpen = (buf, skipMs) => {
+  const at = turn, said = Date.now() < lastSaid.until ? lastSaid.text : '';
+  openQueue = openQueue.then(async () => {
+    const stale = () => turn !== at || busy || openWhy;
+    if (stale()) return;
+    const text = (await transcribe(Buffer.from(buf), { here: true, skipMs: Number(skipMs) || 0 })).trim();
+    if (!text || stale()) return;
+    const mine = await openmic.forMe(text, { llm: oneWord, said });
+    if (stale()) return;
+    if (mine && await screenLocked()) { locked = true; return updateOpenMic(); } // in case the lock event was missed
+    if (!mine) return console.log(`${stamp()} [open mic] heard something that was not for me`); // never the words
+    beginTurn(); cue('Pop');
+    await handleAudio(buf, text);
+  }).catch((e) => console.error(`[open mic] ${e.message}`));
 };
 const TOOL_WORDS = { github_overview: 'Checking GitHub', github_repo_status: 'Checking the repository', github_user: 'Looking them up on GitHub', github_pr: 'Checking the pull request', github_ci_failure: 'Reading the CI log', github_create_issue: 'Preparing the issue', find_files: 'Looking for files',
   read_file: 'Reading the file', read_page: 'Reading the page', search_web: 'Searching the web', daily_briefing: 'Preparing your briefing', weather: 'Checking the weather',
   news: 'Reading the news', wikipedia: 'Looking it up', look_at_screen: 'Looking at your screen', gmail_unread: 'Checking Gmail', calendar_events: 'Checking your calendar',
   contact_info: 'Checking your contacts', read_note: 'Reading your notes', take_screenshot: 'Taking a screenshot', arrange_window: 'Arranging windows' };
 
-async function handleAudio(buf) {
+// heard: the words, when the open microphone has already turned them into text.
+async function handleAudio(buf, heard) {
   const mine = turn;
   let fillerTimer;
   // One line per command for `npm run timing` (no words), and the recording itself only with JARVIS_REPLAY_SAVE=1.
@@ -191,7 +235,7 @@ async function handleAudio(buf) {
   try {
     if (buf.byteLength < 2000) return send({ state: 'idle' }); // too short to be speech
     send({ state: 'thinking' });
-    you = (await transcribe(Buffer.from(buf))).trim();
+    you = heard ?? (await transcribe(Buffer.from(buf))).trim();
     t1 = Date.now();
     if (mine !== turn) return; // the user started talking again
     if (process.env.JARVIS_WAKE_DEBUG === '1') console.log(`${stamp()} [stt] ${(buf.byteLength / 1024).toFixed(0)} KB of audio -> ${JSON.stringify(you)}`);
@@ -202,6 +246,7 @@ async function handleAudio(buf) {
     if (process.env.JARVIS_FILLER !== '0') fillerTimer = setTimeout(() => { if (mine === turn) filling = quiet() ? null : speech.filler(); }, Number(process.env.JARVIS_FILLER_MS) || 3500); // a reply must wait for a filler to finish: 2.5 s held up replies ready at 3 s
     jarvis = await ask(you, { stats, onTool: (name, args) => { tools.push({ name, args }); if (mine === turn && TOOL_WORDS[name]) caption({ doing: TOOL_WORDS[name] }); } });
     t2 = Date.now();
+    lastSaid.text = jarvis || 'Done.';
     clearTimeout(fillerTimer);
     console.log(`timing: speech-to-text ${t1 - t0}ms, brain ${Date.now() - t1}ms`);
     if (mine !== turn) return;
@@ -300,7 +345,15 @@ if (gotLock) app.whenReady().then(async () => {
   screen.on('display-metrics-changed', fit);
   win.once('ready-to-show', fit); // macOS can nudge a screen-sized window off its spot; put it back
   win.on('moved', fit);
-  win.webContents.on('did-finish-load', () => win.webContents.send('config', { wake: wakeEnabled(), captions: captionsOn(), quietMs: Number(process.env.JARVIS_QUIET_MS) || 0 }));
+  win.webContents.on('did-finish-load', () => {
+    win.webContents.send('config', { wake: wakeEnabled() || openMic, captions: captionsOn(), quietMs: Number(process.env.JARVIS_QUIET_MS) || 0 });
+    openWhy = 'off'; // a (re)loaded page starts closed
+    updateOpenMic();
+  });
+  setInterval(updateOpenMic, 1000); // calls, music and other assistants come and go
+  screenLocked().then((is) => { locked = is; });
+  powerMonitor.on('lock-screen', () => { locked = true; updateOpenMic(); }); // nobody at a locked Mac gives Jarvis orders
+  powerMonitor.on('unlock-screen', () => { locked = false; updateOpenMic(); });
   win.loadFile('index.html');
   app.dock?.hide(); // Siri-style: no Dock icon; right-click the character to quit
 
@@ -310,15 +363,15 @@ if (gotLock) app.whenReady().then(async () => {
   if (!globalShortcut.register(DICTATE_HOTKEY, () => win.webContents.send('dictate'))) {
     console.error(`Could not register ${DICTATE_HOTKEY}; set JARVIS_DICTATE_HOTKEY to another shortcut.`);
   }
-  if (!globalShortcut.register(STOP_HOTKEY, () => { speech.stop(); cancel(); cue('Funk'); })) {
-    console.error(`Could not register ${STOP_HOTKEY}; talking to Jarvis or moving the mouse still stops a computer-use task.`);
+  if (!globalShortcut.register(STOP_HOTKEY, stopNow)) {
+    console.error(`Could not register ${STOP_HOTKEY}; saying "stop" or moving the mouse still stops a computer-use task.`);
   }
   startDoubleTap();
   startWake();
   warmOcr();
   speech.warm();
   ducker.recover().catch(() => {}); // a crash while the volume was lowered must not leave it low
-  if (wakeEnabled() || process.env.JARVIS_DUCK !== '0') audio.start();
+  if (wakeEnabled() || openMic || process.env.JARVIS_DUCK !== '0') audio.start();
   if (process.env.JARVIS_FILLER !== '0') speech.warmFillers();
   // Holiday and birthday calendars are slow to search: read them early, but only if Calendar is already open (never launch it unasked).
   setTimeout(() => execFile('pgrep', ['-x', 'Calendar'], (err) => { if (!err) runTool('calendar_events', { days: 1 }); }), 20000).unref?.();
@@ -326,7 +379,7 @@ if (gotLock) app.whenReady().then(async () => {
   startMeetingNotices(); // "Your standup starts in 5 minutes, sir."
   watchClaude();
   ipcMain.on('listen-start', () => {
-    browser.noteFront(); turn++; busy = true; speech.stop(); cancel(); wakeListening(false); cue('Tink');
+    beginTurn(); cue('Tink');
     // Something is playing out loud: lower it while the command is spoken, so it is not part of what is heard.
     if (process.env.JARVIS_DUCK !== '0' && audio.state.media && audio.state.leaks) duckTimer = setTimeout(() => ducker.duck().catch(() => {}), 250);
     clearTimeout(duckFailsafe); duckFailsafe = setTimeout(restoreVolume, 25000);
@@ -335,10 +388,11 @@ if (gotLock) app.whenReady().then(async () => {
   ipcMain.on('listen-end', () => { busy = false; wakeListening(true); restoreVolume(); resumeAec(); }); // recording ended with nothing said
   ipcMain.on('problem', (_e, kind) => PROBLEMS[kind] && speech.speak(PROBLEMS[kind]));
   ipcMain.on('log', (_e, msg) => console.log(`${stamp()} [ui] ${String(msg).slice(0, 200)}`)); // the page's own notes for the log
-  ipcMain.on('audio', (_e, buf, mode) => { restoreVolume(); setTimeout(resumeAec, 1500); cue('Pop'); return mode === 'dictate' ? handleDictation(buf) : handleAudio(buf); });
+  ipcMain.on('audio', (_e, buf, mode, skipMs) => { if (mode === 'open') return handleOpen(buf, skipMs); restoreVolume(); setTimeout(resumeAec, 1500); cue('Pop'); return mode === 'dictate' ? handleDictation(buf) : handleAudio(buf); });
   ipcMain.on('interactive', (_e, on) => win.setIgnoreMouseEvents(!on, { forward: true }));
   // The menu opens under the pointer: a title sits there, so a held right-click or Control-click can't land on Quit.
-  ipcMain.on('menu', () => Menu.buildFromTemplate([{ label: 'JARVIS', enabled: false }, { type: 'separator' }, { label: 'Quit JARVIS', click: () => { console.log(`${stamp()} [app] quit from the menu`); app.quit(); } }]).popup({ window: win }));
+  ipcMain.on('menu', () => Menu.buildFromTemplate([{ label: 'JARVIS', enabled: false }, { type: 'separator' },
+    { label: 'Microphone always open', type: 'checkbox', checked: openMic, click: () => { openMic = !openMic; updateOpenMic(); } }, { type: 'separator' }, { label: 'Quit JARVIS', click: () => { console.log(`${stamp()} [app] quit from the menu`); app.quit(); } }]).popup({ window: win }));
 });
 
 app.on('will-quit', () => {

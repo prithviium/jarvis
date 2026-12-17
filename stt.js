@@ -37,11 +37,13 @@ async function cloud(buf) {
 }
 
 // The offline text goes through the same filter for made-up phrases.
-const viaLocal = async (buf) => { const text = clean({ text: await local(buf) }); engine = 'offline'; return text; };
+const viaLocal = async (buf, skipMs) => { const text = clean({ text: await local(buf, skipMs) }); engine = 'offline'; return text; };
 
 // Cloud first. Rate limited, unreachable or failing: the offline recogniser, if there is one. JARVIS_STT=local always uses it (also
 // when there is no GROQ_API_KEY), =cloud never does.
-async function transcribe(buf) {
+// here: hear it on this Mac when that is possible (the open microphone: most of what it picks up is not meant for Jarvis).
+async function transcribe(buf, { here = false, skipMs = 0 } = {}) {
+  if (here && local && MODE() !== 'cloud') return viaLocal(buf, skipMs);
   const mode = MODE();
   if (mode === 'local' || (mode === 'auto' && !process.env.GROQ_API_KEY)) {
     if (!local) throw new Error(process.env.GROQ_API_KEY ? 'Offline speech recognition is not available.' : 'GROQ_API_KEY missing and offline speech recognition is not available. Add a key to .env, or set up local Whisper.');

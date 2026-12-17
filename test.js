@@ -436,7 +436,7 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
       assert.strictEqual(w.clicks.length, 0, 'a stopped loop does not click');
       w = world(); d = drive(w, ['sorry, I cannot', 'still prose']);
       await assert.rejects(d.run(), /could not work out the next step/);
-      w = world(); d = drive(w, ['not json', J({ action: 'click', id: 99 }), J({ action: 'done', say: 'fine' })]);
+      w = world(); d = drive(w, ['not json', J({ action: 'click', id: 99 }), J({ action: 'done', say: 'fine' }), J({ action: 'done', say: 'fine' })]);
       assert.strictEqual(await d.run(), 'fine', 'one bad reply, then an id that is not on the list, are survived');
       assert.strictEqual(w.clicks.length, 0);
       // OCR lines are listed only where the tree names nothing; scrolling goes through the helper
@@ -467,21 +467,73 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
       assert.deepStrictEqual(makeComputer.parse('[{"action":"click","id":1},{"action":"key","keys":"tab"}]').map((a) => a.action), ['click', 'key']);
       assert.strictEqual(makeComputer.parse('noise {"actions":[{"action":"wait"}]} noise').length, 1);
       assert.strictEqual(makeComputer.parse(J({ actions: Array.from({ length: 20 }, () => ({ action: 'wait' })) })).length, 8, 'at most 8 per look');
-      // groups: the tool arrives with the everyday tools, and ordinary requests do not load it
-      const { groupsFor } = require('./tools');
-      for (const said of ['click the third button on my screen', 'scroll down in this window']) assert.ok(groupsFor(said).has('computer') && groupsFor(said).has('core'), said);
-      assert.ok(!groupsFor("what's the weather in Delhi").has('computer'));
+      // a result left on screen from earlier is not the task done
+      w = world(); d = drive(w, [J({ action: 'done', say: '42' }), J({ action: 'click', id: 1 }), J({ action: 'done', say: '7' })]);
+      assert.strictEqual(await d.run(), '7');
+      assert.ok(w.clicks.length === 1 && /left over from earlier/.test(w.prompts[1]));
+      // it opens the app itself, waits for it to come to the front, and an app that may not be controlled is still refused
+      const opened = []; let front = 'Safari';
+      const openApp = async (name) => { opened.push(name); front = 'Calculator'; return 'Opened Calculator.'; };
+      w = world({ app: 'Calculator' });
+      const withApp = (world1, replies) => makeComputer({ osa: async () => front, fn: (name) => ({ name }), confirm: async () => 'CONFIRMATION REQUIRED', openApp, screen: world1.screen, paste: async () => {}, pointTo: () => {}, sleep: async () => {}, settle: 0, step: async () => replies.shift() }).use_computer;
+      assert.strictEqual(await withApp(w, [J({ action: 'done', say: '42' }), J({ action: 'done', say: '42' })]).run({ task: 'add 12 and 30', app: 'calculator' }), '42');
+      assert.deepStrictEqual(opened, ['calculator']);
+      await assert.rejects(withApp(world({ app: 'Mail' }), []).run({ task: 'x', app: 'Mail' }), /not allowed to control Mail/);
+      // the default: the model always has it, whatever the request sounds like
+      const { definitionsFor, groupsFor } = require('./tools');
+      for (const said of ["what's the weather in Delhi", 'open calculator and add 12 and 30', 'merge the pull request']) {
+        const g = groupsFor(said); if (!g.size) g.add('core');
+        assert.ok(definitionsFor(g).some((d) => d.function.name === 'use_computer'), said);
+      }
     } finally {
       for (const [k, v] of Object.entries({ JARVIS_CONTROL_APPS: keep.apps, JARVIS_COMPUTER_STEPS: keep.steps, JARVIS_ACTION_LOG: keep.log })) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
       fs.rmSync(path.join(os.tmpdir(), `jarvis-test-computer-${process.pid}.log`), { force: true });
     }
   }
+  // Open microphone: who it listens to, and when it must not listen at all.
+  {
+    const { block, forMe } = require('./openmic');
+    const free = { call: false, dictating: false, leaks: true, media: false, mediaApps: [] };
+    assert.strictEqual(block(free), '');
+    assert.strictEqual(block(free, [], { JARVIS_FOLLOW_UP: '0' }), '', 'it has its own switch');
+    assert.match(block({ ...free, call: true, leaks: false }), /call/, 'never during a call, headphones or not');
+    assert.match(block({ ...free, call: true }, [], { JARVIS_CALL_SPEAK: '1' }), /call/);
+    assert.match(block({ ...free, dictating: true }), /another assistant/);
+    assert.match(block({ ...free, media: true, mediaApps: ['com.spotify.client'] }), /music/);
+    assert.match(block(free, [{ name: 'play_music' }]), /play_music/);
+    let asked = [];
+    const llm = (answer) => async (messages) => { asked.push(messages[1].content); if (answer instanceof Error) throw answer; return answer; };
+    assert.strictEqual(await forMe('Jarvis, scroll down', { llm: llm('NO') }), true);
+    assert.strictEqual(await forMe('जार्विस, नीचे जाओ', { llm: llm('NO') }), true);
+    assert.deepStrictEqual(asked, [], 'his name needs no judging');
+    assert.strictEqual(await forMe('scroll down', { llm: llm('YES') }), true);
+    assert.strictEqual(await forMe('scroll down', { llm: llm(' Yes.') }), true);
+    for (const no of ['NO', '', 'Not sure, yes maybe', undefined, new Error('offline')]) assert.strictEqual(await forMe('pass me the salt', { llm: llm(no) }), false, `${no} is not a yes`);
+    asked = []; await forMe('yes', { llm: llm('YES'), said: 'Delete the reminder?' });
+    assert.match(asked[0], /Jarvis just said: "Delete the reminder\?"/);
+    // the recording knows when you began, and does not give up in the middle of a first word
+    const { makeVad } = require('./vad');
+    const v = makeVad({ noSpeechMs: 8000 }); let end = null, t = 0;
+    for (; !end && t < 12000; t += 50) end = v(t >= 7850 && t < 9000 ? 0.03 : 0.002, t);
+    assert.strictEqual(end, 'stop', 'a word that starts as the wait runs out is heard');
+    assert.ok(v.spokeAt >= 7850 && v.spokeAt <= 7900);
+    const hush = makeVad({ noSpeechMs: 8000 }); end = null;
+    for (t = 0; !end && t < 12000; t += 50) end = hush(0.002, t);
+    assert.ok(end === 'none' && t <= 8100 && hush.spokeAt === undefined);
+    // what the open microphone hears is turned into text on this Mac first
+    const stt = require('./stt');
+    const heardHere = []; stt.setLocal(async (b, skip) => { heardHere.push(skip); return 'scroll down'; });
+    const realFetch7 = global.fetch; global.fetch = async () => { throw new Error('must not leave this Mac'); };
+    try { assert.strictEqual(await stt.transcribe(Buffer.alloc(10), { here: true, skipMs: 4000 }), 'scroll down'); } finally { global.fetch = realFetch7; stt.setLocal(null); }
+    assert.deepStrictEqual(heardHere, [4000]);
+  }
   // A word after an action, built from the call, never talking over playback.
   {
     const toolsPath6 = require.resolve('./tools'), brainPath6 = require.resolve('./brain');
     const realTools6 = require.cache[toolsPath6], keep6 = require.cache[brainPath6];
+    const ran6 = [];
     delete require.cache[brainPath6];
-    require.cache[toolsPath6] = { id: toolsPath6, filename: toolsPath6, loaded: true, exports: { definitions: [], definitionsFor: () => [], groupsFor: () => new Set(), GROUPS: {}, isReadOnly: () => false, takePending: () => null, runTool: async () => 'Done.' } };
+    require.cache[toolsPath6] = { id: toolsPath6, filename: toolsPath6, loaded: true, exports: { definitions: [], definitionsFor: () => [], groupsFor: () => new Set(), GROUPS: {}, isReadOnly: () => false, takePending: () => null, runTool: async (name, args) => { ran6.push([name, args.app]); return 'Done.'; } } };
     const b6 = require('./brain');
     require.cache[toolsPath6] = realTools6; require.cache[brainPath6] = keep6;
     const realFetch6 = global.fetch;
@@ -493,6 +545,10 @@ const runWith = (c, name, args) => c.tools[name].run(args).then((r) => r, (e) =>
     try {
       assert.strictEqual(await after('please bring up my channel on youtube dot com', ['open_url', { url: 'https://www.youtube.com/@x?a=1' }]), "Here's youtube.com, sir.", 'the site, never the whole address');
       assert.strictEqual(await after('next one please my friend', ['media_control', { action: 'next' }]), '', 'music is not talked over');
+      for (const [said, tool] of [['in the calculator work out 987 times 654', 'use_computer'], ['calculator mein 45 aur 17 jodo', 'use_computer'], ['what is 987 times 654', 'calculate']]) {
+        ran6.length = 0; await after(said, ['calculate', { expression: '987*654' }]);
+        assert.strictEqual(ran6.find(([n]) => !n.startsWith('__'))[0], tool, said);
+      }
     } finally {
       global.fetch = realFetch6;
     }

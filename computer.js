@@ -1,11 +1,11 @@
-// Computer use: for a task no specific tool does, Jarvis reads the front window and acts in it one step at a time, looking again after each step.
+// Computer use, the default way to do something inside an app: Jarvis reads the front window and acts in it, looking again after each step.
 // Eyes: the accessibility tree plus on-device OCR (helpers/screen.swift), as a numbered list, so the model picks an id and the
 // coordinates stay in code (a vision model has to guess pixels, and the free one allows about 100 requests a day).
 // Safety is code, not prompt:
 // - only apps in JARVIS_CONTROL_APPS are touched, and only the front window of one is ever read or sent to the model
 // - clicking something that sounds like send/pay/delete, or pressing Return outside a search box, waits for the user's own "yes"
 // - never types into a password field; quitting, logging out and emptying the Trash by key are refused
-// - stops at once when the user talks, presses the stop key or moves the mouse, and after JARVIS_COMPUTER_STEPS steps or two minutes
+// - stops at once when the user says "stop", presses the stop key or moves the mouse, and after JARVIS_COMPUTER_STEPS steps or two minutes
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -98,7 +98,7 @@ const parse = (text) => {
 
 let epoch = 0; // bumped by stop(): a running loop quits before its next action
 
-module.exports = ({ osa, fn, confirm, screen = realScreen, step = groqStep, paste = require('./dictate').paste, pointTo = control.pointTo, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), settle = 600 }) => {
+module.exports = ({ osa, fn, confirm, openApp, screen = realScreen, step = groqStep, paste = require('./dictate').paste, pointTo = control.pointTo, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), settle = 600 }) => {
   const frontApp = () => osa('tell application "System Events" to get name of first application process whose frontmost is true');
 
   // Does one action. Returns what to tell the model, or throws.
@@ -163,6 +163,12 @@ module.exports = ({ osa, fn, confirm, screen = realScreen, step = groqStep, past
       }
       if (epoch !== mine) return 'Stopped.';
       const first = batch[0];
+      // Calculator still showing 42 from before is not "add 12 and 30" done: the first claim without any action is questioned, once.
+      if (first.action === 'done' && !state.actions && !state.doubted) {
+        state.doubted = true;
+        state.history.push('NOTHING. You said done, but what is on screen may be left over from earlier. Do the task now, from a clean start. Only if it just asks to read something, or the setting already is as asked, answer done again');
+        continue;
+      }
       if (first.action === 'done') return String(first.say || 'Done.').slice(0, 85);
       if (first.action === 'fail') throw new Error(String(first.say || 'I could not do that here.').slice(0, 85));
 
@@ -212,14 +218,22 @@ module.exports = ({ osa, fn, confirm, screen = realScreen, step = groqStep, past
 
   return {
     use_computer: {
-      group: 'computer',
-      def: fn('use_computer', 'Last resort, for a task inside an app that no specific tool does: Jarvis looks at the front window and clicks, types and presses keys until it is done ("add 12 and 30 in Calculator", "switch on the toggle in this window"). Prefer the specific tools. The app must already be open and in front (open_app first) and on the allowed list. Give the whole task in one sentence.', { task: { type: 'string' } }, ['task']),
-      run: async ({ task }) => {
+      group: 'computer', // always sent (see definitionsFor)
+      def: fn('use_computer', 'Do something inside an app or on the screen: opens the app if needed, then clicks, types, scrolls and presses keys until the task is done, and reports the result shown. The default for anything in an app: "add 12 and 30 in Calculator", "turn on Night Shift in Settings", "click the second result". One call does the whole task.',
+        { task: { type: 'string', description: 'the whole task in one sentence, in the user\'s words' }, app: { type: 'string', description: 'the app it happens in, when the user named or implied one; leave out for the window in front' } }, ['task']),
+      run: async ({ task, app }) => {
         const t = String(task || '').trim().slice(0, 300);
         if (!t) throw new Error('What should I do?');
-        logAction(`start "${t.slice(0, 80)}"`);
-        const start = await screen.mouse();
-        return drive({ task: t, step: 0, history: [], stuck: 0, actions: 0, started: Date.now(), lastPos: start });
+        logAction(`start "${t.slice(0, 80)}"${app ? ` in ${String(app).slice(0, 40)}` : ''}`);
+        if (app) {
+          const before = await frontApp();
+          const name = (await openApp(String(app))).replace(/^Opened |\.$/g, '');
+          // Wait for its window to come to the front (a cold start takes some seconds); drive() then checks it is an allowed app.
+          for (let i = 0; i < 20; i++) { const now = await frontApp(); if (now === name || (i > 4 && now !== before)) break; await sleep(300); }
+          await sleep(settle);
+        }
+        return drive({ task: t, step: 0, history: [], stuck: 0, actions: 0, started: Date.now(), lastPos: await screen.mouse() })
+          .then((r) => { logAction(`end: ${r.slice(0, 120)}`); return r; }, (e) => { logAction(`end: ERROR ${e.message}`); throw e; });
       },
     },
   };

@@ -17,7 +17,8 @@ const unb64 = (s) => Buffer.from(s || '', 'base64').toString('utf8');
 // send(line) writes one command line to the helper. Feed every line the helper prints to onLine().
 function localStt({ send, ffmpeg = FFMPEG, whisper = WHISPER, locale = () => process.env.JARVIS_STT_LOCALE || 'en-IN', timeoutMs = 20000 }) {
   const waiting = new Map();
-  const toWav = (src, dst) => new Promise((resolve, reject) => execFile(ffmpeg, ['-y', '-loglevel', 'error', '-i', src, '-ac', '1', '-ar', '16000', dst], { timeout: 10000 }, (e, _o, err) => (e ? reject(new Error(`Could not convert the recording: ${String(err || e.message).split('\n')[0]}`)) : resolve())));
+  // skipMs: silence at the start (the open microphone waits for you), cut off so the words fit Whisper's 15 s window.
+  const toWav = (src, dst, skipMs = 0) => new Promise((resolve, reject) => execFile(ffmpeg, ['-y', '-loglevel', 'error', '-i', src, '-ss', String(skipMs / 1000), '-ac', '1', '-ar', '16000', dst], { timeout: 10000 }, (e, _o, err) => (e ? reject(new Error(`Could not convert the recording: ${String(err || e.message).split('\n')[0]}`)) : resolve())));
   const hasWhisper = () => !!whisper && fs.existsSync(whisper.cli) && fs.existsSync(whisper.model);
   // -ac 768: a 15 s audio window instead of 30 s, enough for a spoken command and much faster.
   const viaWhisper = (wav) => new Promise((resolve, reject) => execFile(whisper.cli, ['-m', whisper.model, '-l', 'auto', '-ac', '768', '-nt', '-np', '--prompt', require('./stt').PRIMER, '-f', wav], { timeout: timeoutMs }, (e, out) => (e ? reject(e) : resolve(String(out).trim()))));
@@ -32,13 +33,13 @@ function localStt({ send, ffmpeg = FFMPEG, whisper = WHISPER, locale = () => pro
       return true;
     },
     setVocab(names) { const list = [...new Set(names.map((n) => String(n).trim()).filter(Boolean))].slice(0, 300); if (list.length) send(`vocab ${b64(list.join(','))}`); },
-    async transcribe(buf) {
+    async transcribe(buf, skipMs = 0) {
       if (!ffmpeg) throw new Error('Offline speech recognition needs ffmpeg (free: brew install ffmpeg).');
       const id = crypto.randomUUID().slice(0, 8);
       const src = path.join(os.tmpdir(), `jarvis-stt-${id}.webm`), wav = path.join(os.tmpdir(), `jarvis-stt-${id}.wav`);
       try {
         fs.writeFileSync(src, buf, { mode: 0o600 });
-        await toWav(src, wav);
+        await toWav(src, wav, skipMs);
         if (hasWhisper()) {
           try { return await viaWhisper(wav); } catch (e) { console.error(`[stt] local whisper failed, using Apple's: ${String(e.message).split('\n')[0]}`); }
         }
