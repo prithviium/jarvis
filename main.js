@@ -19,6 +19,7 @@ try { process.loadEnvFile(path.join(__dirname, '.env')); } catch { /* no .env ye
 
 const HOTKEY = process.env.JARVIS_HOTKEY || 'Alt+Space';
 const DICTATE_HOTKEY = process.env.JARVIS_DICTATE_HOTKEY || 'Alt+Shift+Space';
+const STOP_HOTKEY = process.env.JARVIS_STOP_HOTKEY || 'Control+Alt+.'; // ends a computer-use task before its next click
 let win;
 // One transparent, click-through window covers the screen so the character can roam anywhere in it.
 const screenBounds = () => screen.getPrimaryDisplay().workArea;
@@ -308,6 +309,9 @@ if (gotLock) app.whenReady().then(async () => {
   }
   if (!globalShortcut.register(DICTATE_HOTKEY, () => win.webContents.send('dictate'))) {
     console.error(`Could not register ${DICTATE_HOTKEY}; set JARVIS_DICTATE_HOTKEY to another shortcut.`);
+  }
+  if (!globalShortcut.register(STOP_HOTKEY, () => { speech.stop(); cancel(); cue('Funk'); })) {
+    console.error(`Could not register ${STOP_HOTKEY}; talking to Jarvis or moving the mouse still stops a computer-use task.`);
   }
   startDoubleTap();
   startWake();
